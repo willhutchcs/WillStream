@@ -2,9 +2,23 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 
 const DEFAULT_GITHUB_URL = 'https://github.com/willhutchcs/WillStream.git';
+
+function getLocalGitHeadSync(appRoot) {
+  if (!appRoot || !fs.existsSync(path.join(appRoot, '.git'))) return '';
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: appRoot,
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true,
+    }).trim();
+  } catch {
+    return '';
+  }
+}
 
 function execGitAsync(args, cwd, timeoutMs = 12000) {
   return new Promise((resolve, reject) => {
@@ -83,6 +97,7 @@ async function resolveTargetBranch(appRoot, runGit = execGitAsync) {
 
 async function checkForGitUpdates(appRoot, deps = {}) {
   const runGit = deps.execGit || execGitAsync;
+  const startedSha = String(deps.startedSha || '').trim();
   if (!appRoot || !fs.existsSync(path.join(appRoot, '.git'))) {
     return { ok: false, hasUpdate: false, reason: 'Not a git repository.' };
   }
@@ -95,14 +110,14 @@ async function checkForGitUpdates(appRoot, deps = {}) {
     const branch = await resolveTargetBranch(appRoot, runGit);
     const remoteRef = `origin/${branch}`;
 
-    const [localHead, remoteHead, behindRes] = await Promise.all([
-      runGit(['rev-parse', 'HEAD'], appRoot),
-      runGit(['rev-parse', remoteRef], appRoot),
-      runGit(['rev-list', '--count', `HEAD..${remoteRef}`], appRoot),
-    ]);
+    const localHead = await runGit(['rev-parse', 'HEAD'], appRoot);
+    const remoteHead = await runGit(['rev-parse', remoteRef], appRoot);
+    const baseRef = startedSha || 'HEAD';
+    const behindRes = await runGit(['rev-list', '--count', `${baseRef}..${remoteRef}`], appRoot);
 
     const behindCount = Number.parseInt(behindRes.stdout, 10) || 0;
-    if (behindCount <= 0 || localHead.stdout === remoteHead.stdout) {
+    const baseSha = startedSha || localHead.stdout;
+    if (behindCount <= 0 || baseSha === remoteHead.stdout) {
       return {
         ok: true,
         hasUpdate: false,
@@ -122,7 +137,7 @@ async function checkForGitUpdates(appRoot, deps = {}) {
       ok: true,
       hasUpdate: true,
       branch,
-      localSha: localHead.stdout,
+      localSha: baseSha,
       remoteSha: remoteHead.stdout,
       behindCount,
       latestMessage: msgRes.stdout || 'New commit available',
@@ -177,6 +192,7 @@ async function applyGitUpdate(appRoot, branch = 'main', deps = {}) {
 
 module.exports = {
   DEFAULT_GITHUB_URL,
+  getLocalGitHeadSync,
   parseGitHubRepoSlug,
   resolveTargetBranch,
   checkForGitUpdates,

@@ -51,7 +51,10 @@ test('checkForGitUpdates detects upstream commits and applyGitUpdate pulls and r
         return { stdout: args[1] === 'HEAD' ? headSha : remoteSha, stderr: '' };
       }
       if (cmd === 'rev-list') {
-        return { stdout: headSha === remoteSha ? '0' : '2', stderr: '' };
+        const range = String(args[2] || '');
+        const base = range.split('..')[0];
+        const baseVal = base === 'HEAD' ? headSha : base;
+        return { stdout: baseVal === remoteSha ? '0' : '2', stderr: '' };
       }
       if (cmd === 'log') {
         return { stdout: 'Add home update prompt', stderr: '' };
@@ -90,6 +93,12 @@ test('checkForGitUpdates detects upstream commits and applyGitUpdate pulls and r
     assert.equal(applied.npmUpdated, true);
     assert.equal(npmRan, true);
     assert.ok(calls.some((c) => c.includes('pull --ff-only --autostash origin main')));
+
+    // When HEAD on disk already moved to 2222 while running process started at 1111
+    const inPlaceUpdate = await checkForGitUpdates(tmpDir, { execGit: fakeExecGit, startedSha: '1111' });
+    assert.equal(inPlaceUpdate.hasUpdate, true);
+    assert.equal(inPlaceUpdate.localSha, '1111');
+    assert.equal(inPlaceUpdate.remoteSha, '2222');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

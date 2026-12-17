@@ -47,7 +47,7 @@ const { BufferingTracker, StreamFallbackQueue } = require('../core/streamQueue')
 const { computeStreamLayoutBounds } = require('../core/streamLayout');
 const { getScoreboard } = require('../core/scoreboardClient');
 const { ClutchTracker } = require('../core/clutchDetector');
-const { checkForGitUpdates, applyGitUpdate } = require('../core/gitUpdater');
+const { checkForGitUpdates, applyGitUpdate, getLocalGitHeadSync } = require('../core/gitUpdater');
 const {
   buildFloatingNotifications,
   reconcileNotificationFocus,
@@ -96,6 +96,7 @@ let currentBufferingPrompt = null;
 let currentClutchAlert = null;
 let currentGitUpdateAlert = null;
 let gitUpdateChecking = false;
+const STARTED_GIT_HEAD_SHA = getLocalGitHeadSync(APP_ROOT);
 let notifFocusState = { focusedKind: '', focusedButtonIndex: 0 };
 
 const willblockAssets = resolveWillblockAssets(APP_ROOT);
@@ -1652,7 +1653,7 @@ async function checkForGitUpdatesOnHome() {
   }
   gitUpdateChecking = true;
   try {
-    const res = await checkForGitUpdates(APP_ROOT);
+    const res = await checkForGitUpdates(APP_ROOT, { startedSha: STARTED_GIT_HEAD_SHA });
     if (!mainWindow || mainWindow.isDestroyed() || streamSlots.length > 0 || isSettingsOpen || isPickerOpen) {
       return;
     }

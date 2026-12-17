@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' https://cdn.nba.com https://a.espncdn.com data: file:; media-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+  />
+  <title>WillStream</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="chrome">
+      <!-- Custom draggable titlebar -->
+      <div class="titlebar">
+        <div class="titlebar-left">
+          <span class="brand-dot" id="status-dot" title="Idle"></span>
+          <span class="brand-name">WillStream</span>
+          <span class="stream-title" id="stream-title">No stream loaded</span>
+          <span class="bitrate-pill hidden" id="bitrate-pill"></span>
+        </div>
+
+        <div class="titlebar-actions">
+          <button class="icon-btn" id="btn-mute" title="Mute / Unmute All (Ctrl+M)" disabled>
+            <span id="mute-label">Audio</span>
+          </button>
+          <button class="icon-btn" id="btn-reload" title="Reload Focused Stream (Ctrl+R)" disabled>
+            Reload
+          </button>
+          <button class="icon-btn danger-chip hidden" id="btn-stop" title="Stop Stream(s)">
+            Stop
+          </button>
+          <button class="icon-btn" id="btn-pin" title="Always on Top (Ctrl+T)">
+            Pin
+          </button>
+          <button class="icon-btn" id="btn-borderless" title="Borderless / Cinema Mode (B, F9, F11, or Ctrl+H)">
+            Borderless
+          </button>
+          <button class="icon-btn" id="btn-settings" title="Open Settings Screen">
+            Settings
+          </button>
+
+          <div class="win-controls">
+            <button class="win-btn" id="btn-min" title="Minimize">&#8211;</button>
+            <button class="win-btn" id="btn-max" title="Maximize / Restore">&#9633;</button>
+            <button class="win-btn win-close" id="btn-close" title="Close">&#10005;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Player workspace bar (hidden when full-screen Settings is open) -->
+      <div id="player-chrome">
+        <div class="stream-strip hidden" id="stream-strip">
+          <div class="stream-slots-bar" id="stream-slots-bar"></div>
+          <div class="stream-strip-actions">
+            <button class="secondary-btn" id="btn-chat-toggle" type="button" title="Toggle top-left stream chat overlay (C)">Chat: Off</button>
+            <button class="secondary-btn" id="btn-manual-ad" type="button" title="Toggle Manual Ad Break: mute stream & show it in bottom corner (P)">Ad Break: Off</button>
+            <button class="secondary-btn" id="btn-wrong-reading" type="button" title="Report wrong Willblock prediction to train model (F6)">Wrong Read</button>
+            <button class="secondary-btn hidden" id="btn-willblock-override" type="button" title="Toggle Willblock NBA commercial override (Ctrl+B)">Willblock</button>
+            <button class="secondary-btn hidden" id="btn-layout-toggle" type="button" title="Toggle Grid / Focus layout">Layout: Grid</button>
+            <button class="primary-btn" id="btn-add-stream" type="button" title="Add another game to multistream">Multistream</button>
+          </div>
+        </div>
+
+        <!-- Extracted / Probed Candidates Picker -->
+        <div class="extractor-panel hidden" id="extractor-panel">
+          <div class="extractor-header">
+            <span id="extractor-summary">Found iframes</span>
+            <button class="link-btn" id="btn-close-extractor">Dismiss</button>
+          </div>
+          <div class="extractor-list" id="extractor-list"></div>
+        </div>
+
+        <!-- Buffering Fallback Prompt Banner -->
+        <div class="buffering-banner hidden" id="buffering-banner">
+          <span id="buffering-text"></span>
+          <div class="buffering-actions">
+            <button class="primary-btn" id="btn-switch-stream">Switch Stream</button>
+            <button class="secondary-btn" id="btn-keep-watching">Keep Watching</button>
+          </div>
+        </div>
+
+        <!-- Clutch Game Alert Banner -->
+        <div class="clutch-banner hidden" id="clutch-banner" role="status" aria-live="polite">
+          <div class="clutch-info">
+            <span class="clutch-badge" id="clutch-badge">CLUTCH</span>
+            <span class="clutch-text" id="clutch-text"></span>
+          </div>
+          <div class="clutch-actions">
+            <button class="primary-btn" id="btn-clutch-add" type="button">Add to Multistream</button>
+            <button class="secondary-btn" id="btn-clutch-switch" type="button">Switch Stream</button>
+            <button class="link-btn" id="btn-clutch-dismiss" type="button">Dismiss</button>
+          </div>
+        </div>
+
+        <!-- Status / Error banner -->
+        <div class="error-banner hidden" id="error-banner">
+          <span id="error-text"></span>
+          <button class="link-btn" id="btn-dismiss-error">Dismiss</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dedicated Full-Screen Settings Page -->
+    <section id="settings-screen" class="hidden">
+      <aside class="settings-sidebar">
+        <button class="secondary-btn back-btn" id="btn-close-settings">&larr; Back to Player</button>
+
+        <nav class="settings-nav">
+          <button class="settings-nav-btn active" data-section="general">General &amp; Playback</button>
+          <button class="settings-nav-btn" data-section="headers">Stream &amp; Headers</button>
+          <button class="settings-nav-btn" data-section="finder">
+            Site Finder <span class="nav-pill" id="source-count">0</span>
+          </button>
+          <button class="settings-nav-btn" data-section="presets">
+            Saved Presets <span class="nav-pill" id="preset-count">0</span>
+          </button>
+          <button class="settings-nav-btn" data-section="adblock">
+            Ad &amp; Popup Blocker <span class="nav-pill" id="blocked-badge">0</span>
+          </button>
+          <button class="settings-nav-btn" data-section="willblock">
+            Willblock <span class="nav-pill" id="willblock-nav-pill">On</span>
+          </button>
+          <button class="settings-nav-btn" data-section="training">
+            Training <span class="nav-pill" id="training-nav-pill">On</span>
+          </button>
+          <button class="settings-nav-btn" data-section="chat">
+            Chat <span class="nav-pill" id="chat-nav-pill">70%</span>
+          </button>
+          <button class="settings-nav-btn" data-section="themes">
+            Themes <span class="nav-pill" id="theme-nav-pill">Dark</span>
+          </button>
+          <button class="settings-nav-btn" data-section="vpn">
+            VPN / Proxy <span class="nav-pill" id="vpn-nav-pill">Off</span>
+          </button>
+          <button class="settings-nav-btn" data-section="api">
+            External JS API <span class="nav-pill" id="api-nav-pill">:17845</span>
+          </button>
+        </nav>
+      </aside>
+
+      <div class="settings-content">
+        <!-- Section 1: General & Playback -->
+        <div class="settings-section active" id="section-general">
+          <h2>General &amp; Playback</h2>
+          <p class="section-desc">Global window, automation, and playback behavior across all streams.</p>
+
+          <div class="settings-card">
+            <h3>Window &amp; Audio</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-always-on-top" />
+                <span>Always on Top (float window above other apps — <code>Ctrl+T</code>)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-borderless" />
+                <span>Borderless / Cinema Mode (hide top bar — <code>B</code>, <code>F9</code>, <code>F11</code>, or <code>Ctrl+H</code>)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-muted" />
+                <span>Mute stream audio (<code>Ctrl+M</code>)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-menu-music" checked />
+                <span>Play menu music (<code>music/christmas.mp3</code>)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Stream Automation</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-autoplay-click" checked />
+                <span>Auto-click play button on load (also works inside nested iframes)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-auto-extract" checked />
+                <span>Auto-extract <code>&lt;iframe&gt;</code> src when pasting a webpage link</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-buffering-prompt" checked />
+                <span>Ask to switch to the next lower-bitrate stream when buffering stalls</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Keyboard Shortcuts</h3>
+            <div class="shortcuts-grid">
+              <div class="shortcut"><kbd>B</kbd> / <kbd>F9</kbd> / <kbd>F11</kbd> / <kbd>Ctrl+H</kbd> <span>Toggle Borderless Cinema Mode</span></div>
+              <div class="shortcut"><kbd>Ctrl+T</kbd> <span>Toggle Always-on-Top</span></div>
+              <div class="shortcut"><kbd>Ctrl+M</kbd> <span>Mute / Unmute Audio</span></div>
+              <div class="shortcut"><kbd>Ctrl+B</kbd> <span>Toggle Willblock Ad Override</span></div>
+              <div class="shortcut"><kbd>P</kbd> <span>Toggle Manual Ad Break (Corner Stream)</span></div>
+              <div class="shortcut"><kbd id="kbd-training-mistake">F6</kbd> <span>Report Wrong Willblock Reading</span></div>
+              <div class="shortcut"><kbd>C</kbd> <span>Toggle Stream Chat Overlay</span></div>
+              <div class="shortcut"><kbd>Ctrl+R</kbd> / <kbd>F5</kbd> <span>Reload Stream</span></div>
+              <div class="shortcut"><kbd>Esc</kbd> <span>Close Settings Screen</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 2: Stream & Headers -->
+        <div class="settings-section" id="section-headers">
+          <h2>Stream &amp; Headers</h2>
+          <p class="section-desc">Per-stream HTTP headers, iframe wrapping, and troubleshooting tools.</p>
+
+          <div class="settings-card">
+            <div class="form-grid">
+              <div class="field">
+                <label for="adv-referer">Custom Referer Header (optional)</label>
+                <input id="adv-referer" type="text" spellcheck="false" placeholder="https://parent-site.example/" />
+              </div>
+              <div class="field">
+                <label for="adv-origin">Custom Origin Header (optional)</label>
+                <input id="adv-origin" type="text" spellcheck="false" placeholder="Leave blank to keep iframe Origin" />
+              </div>
+            </div>
+
+            <div class="settings-stack" style="margin-top: 12px;">
+              <label class="check">
+                <input type="checkbox" id="chk-auto-origin" checked />
+                <span>Auto-match Origin to Referer when sub-resource override is enabled</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-subresource-headers" />
+                <span>Also apply Referer/Origin to XHR &amp; media sub-requests</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-wrap-iframe" />
+                <span>Wrap inside <code>&lt;iframe&gt;</code> container</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-strip-frame" />
+                <span>Strip <code>X-Frame-Options</code> / CSP <code>frame-ancestors</code></span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-stream-adblock" checked />
+                <span>Enable Ad &amp; Popup Blocker on this stream</span>
+              </label>
+            </div>
+
+            <div class="drawer-actions" style="margin-top: 14px;">
+              <button class="primary-btn" id="btn-apply-stream">Apply &amp; Watch</button>
+              <button class="secondary-btn" id="btn-devtools">Stream DevTools</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 3: Site Finder -->
+        <div class="settings-section" id="section-finder">
+          <h2>Site Finder &amp; <code>sources.txt</code></h2>
+          <p class="section-desc">
+            Manage websites in <code>sources.txt</code> that WillStream searches for live stream embeds.
+          </p>
+
+          <div class="settings-card">
+            <div class="finder-status" id="finder-status"></div>
+
+            <div class="finder-add-row">
+              <input id="source-name" type="text" placeholder="Site label (optional)" />
+              <input id="source-url" type="text" spellcheck="false" placeholder="Website URL hosting iframe streams (e.g. https://site.example/live)" />
+              <button class="secondary-btn" id="btn-add-source">Add Site</button>
+              <button class="secondary-btn" id="btn-open-sources" title="Open sources.txt in your default editor">Edit sources.txt</button>
+              <button class="secondary-btn" id="btn-reload-sources" title="Reload sources.txt from disk">Reload</button>
+            </div>
+
+            <div class="preset-list tall-list" id="source-list"></div>
+          </div>
+        </div>
+
+        <!-- Section 4: Saved Presets -->
+        <div class="settings-section" id="section-presets">
+          <h2>Saved Presets</h2>
+          <p class="section-desc">Save stream URLs along with their custom Referer, Origin, and blocker settings.</p>
+
+          <div class="settings-card">
+            <div class="preset-save-row">
+              <input id="preset-name" type="text" placeholder="Preset name (e.g. Channel 1)" />
+              <button class="primary-btn" id="btn-create-preset">Save Current Config</button>
+            </div>
+            <div class="preset-list tall-list" id="drawer-preset-list"></div>
+          </div>
+        </div>
+
+        <!-- Section 5: Ad & Popup Blocker -->
+        <div class="settings-section" id="section-adblock">
+          <h2>Ad &amp; Popup Blocker</h2>
+          <p class="section-desc">Multi-layer network blocking, community blocklists, cosmetic overlay shield, and live 3rd-party domain inspector.</p>
+
+          <div class="settings-card">
+            <div class="checkbox-row" style="margin-top: 0;">
+              <label class="check">
+                <input type="checkbox" id="chk-builtin-adblock" checked />
+                <span>Built-in Ad &amp; Tracker Blocklist</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-community-lists" checked />
+                <span>Community Blocklists</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-cosmetic-shield" checked />
+                <span>Cosmetic &amp; Invisible Overlay Shield</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-block-popups" checked />
+                <span>Block Popups</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-block-redirects" checked />
+                <span>Block Off-Site Redirects</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-auto-block-third-party" checked />
+                <span>Auto-Block Suspicious 3rd-Party Domains</span>
+              </label>
+            </div>
+
+            <div class="filter-sync-row">
+              <label class="willblock-threshold-label" for="sel-third-party-mode">
+                <span>3rd-party policy</span>
+                <select id="sel-third-party-mode">
+                  <option value="balanced">Smart Auto (Keep Video CDNs)</option>
+                  <option value="strict">Strict Media-Only (Block Unknown)</option>
+                </select>
+              </label>
+              <button class="secondary-btn" id="btn-sync-lists">Update Community Lists</button>
+              <span class="filter-list-status" id="filter-list-status">Not synced yet</span>
+            </div>
+
+            <div class="adblock-grid">
+              <div class="field">
+                <label for="custom-rules">Custom Block / Allow Rules (<code>@@domain</code> to allow)</label>
+                <textarea id="custom-rules" rows="7" spellcheck="false"></textarea>
+                <div class="drawer-actions">
+                  <button class="primary-btn" id="btn-save-rules">Save Rules</button>
+                  <span class="hint" id="rules-saved-hint"></span>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="log-header">
+                  <label>Blocked (<span id="log-count">0</span>)</label>
+                  <button class="link-btn" id="btn-clear-log">Clear</button>
+                </div>
+                <div class="blocked-log tall-log" id="blocked-log">
+                  <div class="empty-muted">No blocked requests yet.</div>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="log-header">
+                  <label>3rd-Party Domains (<span id="domains-count">0</span>)</label>
+                </div>
+                <div class="blocked-log tall-log" id="loaded-domains-log">
+                  <div class="empty-muted">No 3rd-party domains loaded yet.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 6: Willblock -->
+        <div class="settings-section" id="section-willblock">
+          <h2>Willblock NBA Ad-Blocker</h2>
+          <p class="section-desc">
+            Automatically detects NBA broadcast commercials via the local <code>nba_vs_ad</code> vision model, muting stream audio and displaying your overlay &amp; music.
+          </p>
+
+          <div class="settings-card">
+            <h3>Detection &amp; Commercial Mode</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-willblock-enabled" checked />
+                <span>Auto-block NBA commercials (mute stream &amp; switch view)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-willblock-music" checked />
+                <span>Play music (<code>music.mp3</code>) in Overlay mode</span>
+              </label>
+            </div>
+            <div class="filter-sync-row">
+              <label class="willblock-threshold-label" for="sel-willblock-mode">
+                <span>Mode</span>
+                <select id="sel-willblock-mode">
+                  <option value="overlay">Overlay (Image + Music)</option>
+                  <option value="video">Video (videos/ folder)</option>
+                  <option value="game">Game (Retro Arcade Emulator)</option>
+                </select>
+              </label>
+              <label class="willblock-threshold-label" for="sel-willblock-threshold">
+                <span>Ad confidence threshold</span>
+                <select id="sel-willblock-threshold">
+                  <option value="0.55">55% (Aggressive)</option>
+                  <option value="0.6">60% (Balanced)</option>
+                  <option value="0.75">75% (Conservative)</option>
+                  <option value="0.85">85% (Strict)</option>
+                </select>
+              </label>
+              <span class="filter-list-status" id="willblock-status-text">Checking model...</span>
+            </div>
+            <p class="hint" id="willblock-videos-hint" style="margin: 8px 0 0;"></p>
+            <p class="hint" style="margin: 6px 0 0;">
+              Tip: Press <kbd>Ctrl+B</kbd> or click <strong>Show Stream</strong> anytime for manual override. Game mode includes Pixel Hoops, Block Drop, Brick Breaker, Star Blaster, and Snake DX.
+            </p>
+          </div>
+        </div>
+
+        <!-- Section 7: Training -->
+        <div class="settings-section" id="section-training">
+          <h2>Model Training</h2>
+          <p class="section-desc">
+            When Willblock makes a wrong prediction (scanned every 3s), press your hotkey or <strong>Wrong Read</strong> to log the misclassified frame under the opposite label, then retrain.
+          </p>
+
+          <div class="settings-card">
+            <h3>Wrong-Reading Capture &amp; Hotkey</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-training-enabled" checked />
+                <span>Enable wrong-prediction training capture while watching NBA streams</span>
+              </label>
+
+              <div class="training-hotkey-grid">
+                <div class="training-hotkey-row">
+                  <div class="training-hotkey-info">
+                    <strong>Report Wrong Reading Hotkey</strong>
+                    <span>Saves the last scan under the opposite class (<code>ad</code> &harr; <code>game</code>)</span>
+                  </div>
+                  <button class="secondary-btn hotkey-capture-btn" id="btn-hotkey-mistake" type="button">F6</button>
+                </div>
+              </div>
+
+              <div class="drawer-actions">
+                <button class="secondary-btn" id="btn-reset-training-hotkeys" type="button">Reset Default (F6)</button>
+                <span class="hint" id="training-hotkey-hint">Click the hotkey button, then press your desired key or shortcut.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Retrain &amp; Dataset</h3>
+            <p class="hint" style="margin: 0 0 10px;">
+              Fine-tunes <code>nba_vs_ad.pth</code> on logged mistake screenshots, updates <code>nba_vs_ad.onnx</code>, and reloads Willblock live without restarting.
+            </p>
+            <div class="drawer-actions" style="margin-bottom: 10px;">
+              <button class="primary-btn" id="btn-retrain-model" type="button">Retrain Model</button>
+              <button class="secondary-btn" id="btn-open-training-dir" type="button">Open Training Folder</button>
+              <span class="filter-list-status" id="willblock-training-stats">0 game • 0 ad</span>
+            </div>
+            <p class="hint" id="willblock-retrain-status" style="margin: 0;"></p>
+          </div>
+        </div>
+
+        <!-- Section 7: Chat -->
+        <div class="settings-section" id="section-chat">
+          <h2>Chat Overlay</h2>
+          <p class="section-desc">
+            Configure the top-left host stream chat overlay while watching a stream (press <code>C</code> to toggle).
+          </p>
+
+          <div class="settings-card">
+            <h3>Visibility &amp; Opacity</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-chat-overlay" />
+                <span>Overlay host page stream chat in top-left corner (<code>C</code>)</span>
+              </label>
+
+              <div class="chat-opacity-control">
+                <label class="chat-opacity-label" for="rng-chat-opacity">
+                  <span>Chat opacity</span>
+                  <strong id="chat-opacity-value">70%</strong>
+                </label>
+                <input
+                  type="range"
+                  id="rng-chat-opacity"
+                  min="10"
+                  max="100"
+                  step="1"
+                  value="70"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 8: VPN / Proxy -->
+        <div class="settings-section" id="section-vpn">
+          <h2>VPN / Proxy</h2>
+          <p class="section-desc">Route only WillStream's streams, extractor, and bitrate probes through a SOCKS5 or HTTP(S) proxy.</p>
+
+          <div class="settings-card">
+            <div class="checkbox-row" style="margin-top: 0;">
+              <label class="check">
+                <input type="checkbox" id="chk-proxy-enabled" />
+                <span>Route WillStream streams &amp; extractor through VPN / Proxy</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-proxy-webrtc" checked />
+                <span>Block WebRTC IP leaks</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-proxy-bypass-local" checked />
+                <span>Bypass localhost / LAN</span>
+              </label>
+            </div>
+
+            <div class="vpn-quick-presets">
+              <span class="vpn-label">Quick Presets:</span>
+              <button class="secondary-btn vpn-chip" data-proxy="socks5://127.0.0.1:40000">Cloudflare WARP (127.0.0.1:40000)</button>
+              <button class="secondary-btn vpn-chip" data-proxy="socks5://127.0.0.1:1080">Gluetun / SSH SOCKS5 (:1080)</button>
+              <button class="secondary-btn vpn-chip" data-proxy="http://127.0.0.1:8888">Gluetun HTTP (:8888)</button>
+            </div>
+
+            <div class="form-grid vpn-grid">
+              <div class="field full">
+                <label for="proxy-url">Proxy URL (<code>socks5://</code>, <code>http://</code>, or <code>https://</code>)</label>
+                <input id="proxy-url" type="text" spellcheck="false" placeholder="socks5://127.0.0.1:1080" />
+              </div>
+              <div class="field">
+                <label for="proxy-user">Username (optional)</label>
+                <input id="proxy-user" type="text" spellcheck="false" placeholder="Proxy username" />
+              </div>
+              <div class="field">
+                <label for="proxy-pass">Password (optional)</label>
+                <input id="proxy-pass" type="password" spellcheck="false" placeholder="Proxy password" />
+              </div>
+            </div>
+
+            <div class="drawer-actions">
+              <button class="primary-btn" id="btn-save-proxy">Save &amp; Apply</button>
+              <button class="secondary-btn" id="btn-check-ip">Check Exit IP</button>
+              <span class="vpn-status" id="vpn-status-text"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 8: Themes -->
+        <div class="settings-section" id="section-themes">
+          <h2>Themes</h2>
+          <p class="section-desc">Customize WillStream's appearance across the scoreboard, player bar, and drawers.</p>
+
+          <div class="settings-card">
+            <h3>Select Theme</h3>
+            <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="App theme">
+              <button type="button" class="theme-card is-active" data-theme-choice="default" role="radio" aria-checked="true">
+                <div class="theme-swatches" aria-hidden="true">
+                  <span class="theme-swatch" style="background:#0e1116;"></span>
+                  <span class="theme-swatch" style="background:#161b22;"></span>
+                  <span class="theme-swatch" style="background:#3b82f6;"></span>
+                </div>
+                <div class="theme-card-title">Default Dark</div>
+                <div class="theme-card-desc">Clean slate dark theme with blue accents.</div>
+              </button>
+
+              <button type="button" class="theme-card" data-theme-choice="christmas" role="radio" aria-checked="false">
+                <div class="theme-swatches" aria-hidden="true">
+                  <span class="theme-swatch" style="background:#0a1912;"></span>
+                  <span class="theme-swatch" style="background:#dc2626;"></span>
+                  <span class="theme-swatch" style="background:#16a34a;"></span>
+                  <span class="theme-swatch" style="background:#fbbf24;"></span>
+                  <span class="theme-swatch-emoji" aria-hidden="true">&#9731;&#65039;</span>
+                </div>
+                <div class="theme-card-title">Christmas</div>
+                <div class="theme-card-desc">Pine evergreen backdrop, twinkling holiday lights, snowmen, and falling snow.</div>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 9: External Frontend JS API -->
+        <div class="settings-section" id="section-api">
+          <h2>External Frontend JS API</h2>
+          <p class="section-desc">
+            Control WillStream from another frontend JS app over CORS-enabled HTTP+JSON at
+            <code id="api-endpoint-label">http://127.0.0.1:17845</code>.
+          </p>
+
+          <div class="settings-card">
+            <div class="settings-stack" style="margin-bottom: 12px;">
+              <label class="check">
+                <input type="checkbox" id="chk-api-enabled" checked />
+                <span>Enable Local HTTP+JSON API on <code>127.0.0.1</code></span>
+              </label>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="api-port">Port (1024–65535)</label>
+                <input id="api-port" type="text" spellcheck="false" placeholder="17845" />
+              </div>
+              <div class="field">
+                <label for="api-token">Optional Bearer Token</label>
+                <input id="api-token" type="password" spellcheck="false" placeholder="Leave blank for no auth on localhost" />
+              </div>
+            </div>
+
+            <div class="drawer-actions" style="margin-top: 12px;">
+              <button class="primary-btn" id="btn-save-api">Save API</button>
+              <button class="secondary-btn" id="btn-copy-api-snippet">Copy JS Fetch</button>
+              <span class="hint" id="api-status-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Available Endpoints</h3>
+            <ul class="api-endpoints-list">
+              <li><code>GET /api/health</code> / <code>GET /api/status</code> — Check stream, sources, and presets</li>
+              <li><code>POST /api/find</code> — Scrape sites for <code>{ keywords, sites?, autoPlay?, returnOnly? }</code> and play highest bitrate</li>
+              <li><code>POST /api/watch</code> — Play <code>{ input, referer?, origin? }</code></li>
+              <li><code>POST /api/stop</code> — Stop current stream</li>
+              <li><code>GET / POST / DELETE /api/sources</code> — Manage saved websites</li>
+              <li><code>POST /api/window</code> — Control <code>{ alwaysOnTop, borderless, muted, show }</code></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scoreboard Main Screen shown when no stream is active and Settings is closed -->
+    <main id="welcome-view">
+      <!-- Cute Christmas decorations (visible only when Christmas theme is active) -->
+      <div class="xmas-snow xmas-only" aria-hidden="true">
+        <span class="xmas-flake f1"></span>
+        <span class="xmas-flake f2"></span>
+        <span class="xmas-flake f3"></span>
+        <span class="xmas-flake f4"></span>
+        <span class="xmas-flake f5"></span>
+        <span class="xmas-flake f6"></span>
+        <span class="xmas-flake f7"></span>
+        <span class="xmas-flake f8"></span>
+        <span class="xmas-flake f9"></span>
+        <span class="xmas-flake f10"></span>
+        <span class="xmas-flake f11"></span>
+        <span class="xmas-flake f12"></span>
+      </div>
+
+      <div class="xmas-lights-strip xmas-only" aria-hidden="true">
+        <ul class="xmas-lights-row">
+          <li class="bulb b-red"></li>
+          <li class="bulb b-gold"></li>
+          <li class="bulb b-green"></li>
+          <li class="bulb b-blue"></li>
+          <li class="bulb b-red"></li>
+          <li class="bulb b-gold"></li>
+          <li class="bulb b-green"></li>
+          <li class="bulb b-blue"></li>
+          <li class="bulb b-red"></li>
+          <li class="bulb b-gold"></li>
+          <li class="bulb b-green"></li>
+          <li class="bulb b-blue"></li>
+          <li class="bulb b-red"></li>
+          <li class="bulb b-gold"></li>
+          <li class="bulb b-green"></li>
+          <li class="bulb b-blue"></li>
+          <li class="bulb b-red"></li>
+          <li class="bulb b-gold"></li>
+        </ul>
+      </div>
+
+      <div class="scoreboard-shell">
+        <div class="scoreboard-topbar">
+          <div class="scoreboard-brand">
+            <span id="scoreboard-badge" class="scoreboard-badge" aria-hidden="true">NBA</span>
+            <svg class="xmas-snowman-mascot xmas-only" viewBox="0 0 64 72" width="42" height="46" aria-hidden="true">
+              <!-- Top hat -->
+              <rect x="20" y="6" width="24" height="14" rx="2" fill="#1e293b" />
+              <rect x="20" y="16" width="24" height="4" fill="#dc2626" />
+              <rect x="14" y="19" width="36" height="4" rx="2" fill="#0f172a" />
+              <circle cx="40" cy="17" r="2.2" fill="#22c55e" />
+              <circle cx="42.5" cy="18.2" r="1.6" fill="#ef4444" />
+              <!-- Head -->
+              <circle cx="32" cy="32" r="12" fill="#f8fafc" />
+              <!-- Eyes & rosy cheeks -->
+              <circle cx="27.5" cy="29.5" r="1.7" fill="#0f172a" />
+              <circle cx="36.5" cy="29.5" r="1.7" fill="#0f172a" />
+              <circle cx="24.5" cy="33" r="2.1" fill="#fda4af" opacity="0.8" />
+              <circle cx="39.5" cy="33" r="2.1" fill="#fda4af" opacity="0.8" />
+              <!-- Carrot nose -->
+              <polygon points="32,31 41,33 32,34.5" fill="#f97316" />
+              <!-- Smile -->
+              <path d="M27.5 36.5 Q32 39.5 36.5 36.5" stroke="#334155" stroke-width="1.5" fill="none" stroke-linecap="round" />
+              <!-- Body -->
+              <circle cx="32" cy="54" r="15" fill="#f1f5f9" />
+              <!-- Stick arms -->
+              <path d="M18 50 L7 42 M11 45 L10 40" stroke="#78350f" stroke-width="2.2" stroke-linecap="round" />
+              <path d="M46 50 L57 42 M53 45 L55 40" stroke="#78350f" stroke-width="2.2" stroke-linecap="round" />
+              <!-- Cozy scarf -->
+              <rect x="21" y="40" width="22" height="5" rx="2.5" fill="#dc2626" />
+              <rect x="35" y="42" width="5" height="11" rx="2" fill="#b91c1c" />
+              <line x1="25" y1="40" x2="25" y2="45" stroke="#fde047" stroke-width="1.6" />
+              <line x1="32" y1="40" x2="32" y2="45" stroke="#fde047" stroke-width="1.6" />
+              <!-- Coal buttons -->
+              <circle cx="32" cy="50" r="1.6" fill="#1e293b" />
+              <circle cx="32" cy="56" r="1.6" fill="#1e293b" />
+              <circle cx="32" cy="62" r="1.6" fill="#1e293b" />
+            </svg>
+            <div>
+              <h1 id="scoreboard-title">NBA Scoreboard</h1>
+              <p id="scoreboard-subtitle" class="scoreboard-subtitle">Loading games...</p>
+            </div>
+          </div>
+
+          <div class="scoreboard-controls" role="toolbar" aria-label="Scoreboard controls">
+            <div class="league-tabs" role="tablist" aria-label="Sports leagues">
+              <button id="tab-nba" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-league="nba">NBA</button>
+              <button id="tab-nfl" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="nfl">NFL</button>
+            </div>
+            <button id="btn-multistream-watch" class="primary-btn hidden" type="button">Watch (0)</button>
+            <button id="btn-scoreboard-refresh" class="secondary-btn" type="button" title="Refresh scores (R)">Refresh</button>
+            <button id="btn-scoreboard-settings" class="scoreboard-settings-btn" type="button" title="Open Settings">Settings</button>
+          </div>
+        </div>
+
+        <div id="scoreboard-error" class="scoreboard-error hidden" role="alert"></div>
+        <div id="scoreboard-empty" class="scoreboard-empty hidden">
+          <h2>No games scheduled today</h2>
+          <p>Switch leagues with the tabs above or check back later.</p>
+        </div>
+
+        <section id="games-grid" class="games-grid" aria-label="Games" role="grid"></section>
+
+        <div class="scoreboard-footer">
+          <span class="scoreboard-hint">Arrows navigate grid &amp; top bar &bull; 1 / 2 league &bull; M mark multistream &bull; Enter play &bull; B borderless &bull; S settings &bull; R refresh</span>
+          <div class="xmas-footer-village xmas-only" aria-hidden="true">
+            <svg viewBox="0 0 180 48" width="160" height="42">
+              <!-- Snow-dusted pine tree left -->
+              <rect x="20" y="37" width="4" height="8" fill="#78350f" />
+              <polygon points="22,6 8,24 36,24" fill="#15803d" />
+              <polygon points="22,14 6,34 38,34" fill="#166534" />
+              <polygon points="22,22 4,39 40,39" fill="#14532d" />
+              <polygon points="22,6 16,14 28,14" fill="#f8fafc" />
+              <circle cx="22" cy="5" r="2.4" fill="#fbbf24" />
+              <circle cx="17" cy="22" r="1.6" fill="#ef4444" />
+              <circle cx="27" cy="29" r="1.6" fill="#fbbf24" />
+              <circle cx="15" cy="33" r="1.6" fill="#38bdf8" />
+              <!-- Cute wrapped gifts -->
+              <rect x="48" y="33" width="12" height="11" rx="1.5" fill="#dc2626" />
+              <rect x="53" y="33" width="2.2" height="11" fill="#fbbf24" />
+              <rect x="48" y="37.5" width="12" height="2.2" fill="#fbbf24" />
+              <rect x="64" y="36" width="9" height="8" rx="1.2" fill="#16a34a" />
+              <rect x="67.5" y="36" width="2" height="8" fill="#fca5a5" />
+              <!-- Mini cheerful snowman -->
+              <circle cx="96" cy="36" r="8" fill="#f8fafc" />
+              <circle cx="96" cy="24" r="6" fill="#f8fafc" />
+              <rect x="91" y="13" width="10" height="6" rx="1" fill="#1e293b" />
+              <rect x="88" y="18" width="16" height="2" rx="1" fill="#0f172a" />
+              <rect x="90" y="28" width="12" height="2.5" rx="1" fill="#ef4444" />
+              <circle cx="94" cy="22.8" r="1" fill="#0f172a" />
+              <circle cx="98" cy="22.8" r="1" fill="#0f172a" />
+              <polygon points="96,23.5 101,24.5 96,25.5" fill="#f97316" />
+              <circle cx="96" cy="34" r="1" fill="#1e293b" />
+              <circle cx="96" cy="38" r="1" fill="#1e293b" />
+              <!-- Pine tree right -->
+              <rect x="136" y="38" width="4" height="7" fill="#78350f" />
+              <polygon points="138,10 126,26 150,26" fill="#15803d" />
+              <polygon points="138,19 122,38 154,38" fill="#166534" />
+              <polygon points="138,10 133,17 143,17" fill="#f8fafc" />
+              <circle cx="138" cy="9" r="2.2" fill="#fbbf24" />
+              <circle cx="134" cy="25" r="1.5" fill="#ef4444" />
+              <circle cx="143" cy="32" r="1.5" fill="#38bdf8" />
+              <!-- Candy cane -->
+              <path d="M164,44 L164,29 A4,4 0 0,1 172,29" stroke="#f8fafc" stroke-width="3.5" fill="none" stroke-linecap="round" />
+              <path d="M164,44 L164,29 A4,4 0 0,1 172,29" stroke="#dc2626" stroke-width="3.5" stroke-dasharray="3 3" fill="none" stroke-linecap="round" />
+            </svg>
+          </div>
+          <span id="scoreboard-meta" class="scoreboard-meta">Source: --</span>
+        </div>
+      </div>
+
+      <div id="scoreboard-toast" class="scoreboard-toast hidden" role="status" aria-live="polite"></div>
+    </main>
+
+    <!-- Right-side Multistream Drawer shown while watching streams -->
+    <aside id="multistream-drawer" class="multistream-drawer hidden" aria-label="Add game to multistream">
+      <div class="ms-drawer-header">
+        <div>
+          <h2>Add to Multistream</h2>
+          <p id="ms-drawer-sub" class="ms-drawer-sub">1/4 active</p>
+        </div>
+        <button id="btn-close-ms-drawer" class="icon-btn" type="button" aria-label="Close multistream drawer">&times;</button>
+      </div>
+      <div class="ms-drawer-toolbar">
+        <div class="league-tabs" role="tablist" aria-label="Drawer league">
+          <button id="drawer-tab-nba" class="tab-btn is-active" type="button" role="tab" aria-selected="true">NBA</button>
+          <button id="drawer-tab-nfl" class="tab-btn" type="button" role="tab" aria-selected="false">NFL</button>
+        </div>
+        <button id="btn-drawer-refresh" class="secondary-btn" type="button">Refresh</button>
+      </div>
+      <div id="drawer-error" class="scoreboard-error hidden" role="alert"></div>
+      <div id="drawer-empty" class="empty-muted hidden">No games scheduled today.</div>
+      <div id="drawer-games-list" class="ms-drawer-list" role="list"></div>
+    </aside>
+
+    <!-- Blank loading screen with random spinning icon and progress message -->
+    <section id="loading-screen" class="hidden" aria-live="polite" aria-busy="true">
+      <div class="loading-stage">
+        <div class="loading-spinner-wrap">
+          <img id="loading-icon-img" class="loading-icon-spin" alt="Loading" />
+        </div>
+        <p id="loading-message" class="loading-message">Finding stream...</p>
+      </div>
+    </section>
+  </div>
+
+  <script src="scoreboard.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

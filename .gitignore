@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+willblock/training_data/
+willblock/**/*.backup.pth
+willblock/**/*.tmp
+videos/*
+!videos/README.txt

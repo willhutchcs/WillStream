@@ -1,0 +1,68 @@
+# WillStream
+
+A standalone, cross-platform (Windows, Linux, and Raspberry Pi) Electron sports scoreboard and stream player with multistreaming, AI commercial detection (**Willblock**), live stream chat overlay, and ad/popup protection.
+
+## Features
+
+- **Live NBA & NFL Scoreboard Home Page**:
+  - Dedicated **NBA**, **NFL**, and **Settings** tabs with full keyboard / remote D-pad navigation.
+  - Displays team logos, division rankings (`#1`, `#2`, etc.), conference seeds (`East` / `West`), live quarter/clock, upcoming tipoff/kickoff times, and final results.
+  - Press `M` on game cards to queue **Multistream**, then press `Enter` / `W` to search your `sources.txt` sites, probe bitrates across embedded iframes, and launch playback.
+  - Randomized spinning **Loading Screen** icons from `loading_icons/` with live probing progress.
+- **Multistream & Live Drawer**:
+  - Watch up to 4 streams simultaneously in **Grid** or **Focus** layout, mute/focus individual panes, or add another game mid-stream from the right-hand Multistream drawer.
+- **Floating iOS-Style Stream & Home Notifications**:
+  - **Clutch & Overtime Alerts**: Polls live NBA/NFL games (`Q4 <= 7:00 & <= 10 pts` for NBA, `Q4 & <= 7 pts` for NFL, plus OT) and shows a top-center frosted notification to **Add to Multistream**, **Switch Stream**, or **Dismiss**.
+  - **Buffering Fallback Prompt**: Detects stalled/buffering playback and offers one-click switching to the next lower-bitrate candidate.
+  - **GitHub Auto-Update Prompt**: Every time you return to or open the home page, WillStream checks the GitHub repo for updates and prompts with **`Update Now`** / **`Later`**.
+  - Works in both windowed and borderless modes and supports **Arrow keys / D-pad** + **Enter** + **Esc** without leaving your controller/keyboard.
+- **Willblock Commercial Blocker & Model Training**:
+  - Polls active NBA streams every 3 seconds with a local `ResNet18` ONNX model (`nba_vs_ad.onnx`), requiring 2 consecutive ad detections before activating.
+  - Three commercial modes in **Settings → Willblock**: **Overlay** (image + `music.mp3`), **Video** (`videos/` folder), or **Game** (5 built-in retro arcade mini-games, showing live game PiP in the bottom corner when basketball returns).
+  - **Manual Ad Break (`P`)**: Toggle anytime on any stream to show Willblock while keeping the muted stream visible in the bottom-right corner.
+  - **Wrong-Read Training & Live Retrain**: Enable in **Settings → Training**, click **Wrong Read** (or press your configured hotkey, `F6` by default) to save misclassified scans under the opposite label in `willblock/training_data/`, and click **Retrain Model** (`willblock/retrain.py`) to fine-tune `nba_vs_ad.pth`, re-export ONNX, and hot-reload weights without restarting.
+- **Stream Chat Overlay**:
+  - Observes host-page stream chat divs and renders the last 5 messages transparently in the top-left corner (`C` to toggle), with configurable **Opacity** (default `70%`) in **Settings → Chat**.
+- **Themes, Adblocker, Site Finder & Proxy**:
+  - Includes Dark and **Christmas** theme (falling snow, lights, snowmen, and randomized `music/christmas.mp3` menu playback).
+  - Multi-layer ad/popup/redirect blocking with community filter lists, smart 3rd-party policy, cosmetic overlay shield, `sources.txt` live reload, and SOCKS5 / HTTP(S) proxy + WebRTC leak protection.
+
+## Setup & Running (Windows, Linux, & Raspberry Pi)
+
+Requires **Node.js 20+ (LTS)** and Git (with **Git LFS** if pulling `willblock/Willblock-main/music.mp3`):
+
+```bash
+git clone https://github.com/willhutchcs/WillStream.git
+cd WillStream
+npm install
+npm start
+```
+
+> **Note for Raspberry Pi (64-bit Raspberry Pi OS)**: Install Node.js 20+, then run `npm install && npm start` (or `npx electron . --no-sandbox` if user-namespace sandboxing is restricted on your kernel).
+>
+> **Note for Model Retraining**: **Settings → Training → Retrain Model** uses Python with `torch`, `torchvision`, `onnx`, and `Pillow` (`pip install torch torchvision onnx pillow`).
+
+Run unit tests:
+
+```bash
+npm test
+```
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `B` / `F9` / `F11` / `Ctrl+H` | Toggle Borderless / Cinema Mode |
+| `C` | Toggle Top-Left Stream Chat Overlay |
+| `P` | Toggle Manual Ad Break (Stream in Bottom Corner) |
+| `Ctrl+B` | Toggle Willblock Commercial Override |
+| `F6` (configurable) | Report Wrong Willblock Reading (Save Training Mistake) |
+| `Ctrl+T` | Toggle Always-on-Top |
+| `Ctrl+M` | Mute / Unmute Stream Audio |
+| `Ctrl+R` / `F5` | Hard Reload Stream |
+| `Arrow Keys` + `Enter` / `Esc` | Highlight & Activate Floating iOS Notifications |
+| `Esc` / `G` | Return Stream from Game Corner PiP |
+
+## Local HTTP API (`http://127.0.0.1:17845`)
+
+WillStream exposes a configurable local HTTP+JSON API (`Settings → External JS API`) with `/api/health`, `/api/status`, `/api/find`, `/api/watch`, `/api/stop`, `/api/sources`, and `/api/window`.

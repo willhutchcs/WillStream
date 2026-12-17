@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sports Scoreboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span id="brandBadge" class="brand-badge" aria-hidden="true">NBA</span>
+        <div>
+          <h1 id="brandTitle">NBA Scoreboard</h1>
+          <p id="statusSubtitle" class="subtitle">Loading games...</p>
+        </div>
+      </div>
+
+      <div class="controls" role="toolbar" aria-label="Scoreboard controls">
+        <div class="league-tabs" role="tablist" aria-label="Sports leagues">
+          <button id="tabNba" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-league="nba">NBA</button>
+          <button id="tabNfl" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="nfl">NFL</button>
+        </div>
+        <button id="refreshBtn" class="pill-btn" type="button" title="Refresh scores (R)">Refresh</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="errorBanner" class="error-banner hidden" role="alert"></div>
+      <div id="emptyState" class="empty-state hidden">
+        <h2>No games scheduled</h2>
+        <p>Check back later or switch leagues using the tabs above.</p>
+      </div>
+      <section id="gamesGrid" class="games-grid" aria-label="Games" role="grid"></section>
+    </main>
+
+    <footer class="footer-bar">
+      <span id="hintText" class="hint-text">1 / 2 to switch league &bull; Arrows to select tile &bull; Enter / Click to watch stream &bull; R to refresh</span>
+      <span id="metaStatus" class="meta-status">Source: --</span>
+    </footer>
+  </div>
+
+  <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/tileActions.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

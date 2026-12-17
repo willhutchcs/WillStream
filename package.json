@@ -1,0 +1,58 @@
+{
+  "name": "willstream",
+  "version": "1.0.0",
+  "description": "Standalone cross-platform iframe stream viewer with custom Referer/Origin headers, ad/popup blocking, always-on-top, and borderless mode.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "build:win": "electron-builder --win",
+    "build:linux": "electron-builder --linux"
+  },
+  "keywords": [
+    "electron",
+    "iframe",
+    "stream",
+    "player",
+    "adblock",
+    "always-on-top"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.willstream.app",
+    "productName": "WillStream",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "loading_icons/**/*",
+      "music/**/*",
+      "videos/**/*",
+      "willblock/nba_vs_ad.onnx",
+      "willblock/Willblock-main/overlay.jpg",
+      "willblock/Willblock-main/music.mp3",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "AudioVideo"
+    }
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.31.1"
+  }
+}

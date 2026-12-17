@@ -1,0 +1,7 @@
+# WillStream Site Finder - Source Websites
+# Add one website URL per line (comments starting with # are ignored).
+# Optional label format:   Site Name | https://example.com/live
+# Optional disable prefix: [disabled] https://example.com/live
+
+https://ppv.st/
+https://tim-streams.com/

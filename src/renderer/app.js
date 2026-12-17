@@ -21,7 +21,31 @@
   const trainingNavPill = document.getElementById('training-nav-pill');
   const chatNavPill = document.getElementById('chat-nav-pill');
   const themeNavPill = document.getElementById('theme-nav-pill');
-  const themeCards = Array.from(document.querySelectorAll('.theme-card'));
+  const themeGridEl = document.getElementById('theme-grid');
+  const customThemeFormTitleEl = document.getElementById('custom-theme-form-title');
+  const customThemeNameEl = document.getElementById('custom-theme-name');
+  const btnSaveCustomTheme = document.getElementById('btn-save-custom-theme');
+  const btnCancelCustomTheme = document.getElementById('btn-cancel-custom-theme');
+  const btnResetCustomTheme = document.getElementById('btn-reset-custom-theme');
+  const customThemeHintEl = document.getElementById('custom-theme-hint');
+  const themeColorInputs = {
+    bg: document.getElementById('theme-color-bg'),
+    surface: document.getElementById('theme-color-surface'),
+    surface2: document.getElementById('theme-color-surface2'),
+    border: document.getElementById('theme-color-border'),
+    text: document.getElementById('theme-color-text'),
+    muted: document.getElementById('theme-color-muted'),
+    accent: document.getElementById('theme-color-accent'),
+  };
+  const themeHexLabels = {
+    bg: document.getElementById('theme-hex-bg'),
+    surface: document.getElementById('theme-hex-surface'),
+    surface2: document.getElementById('theme-hex-surface2'),
+    border: document.getElementById('theme-hex-border'),
+    text: document.getElementById('theme-hex-text'),
+    muted: document.getElementById('theme-hex-muted'),
+    accent: document.getElementById('theme-hex-accent'),
+  };
   const vpnNavPill = document.getElementById('vpn-nav-pill');
   const apiNavPill = document.getElementById('api-nav-pill');
   const logCountEl = document.getElementById('log-count');
@@ -151,6 +175,7 @@
 
   let settingsOpen = false;
   let recordingHotkeyTarget = null;
+  let editingCustomThemeId = null;
 
   let state = {
     settings: {},
@@ -426,6 +451,8 @@
       playerChromeEl.classList.remove('hidden');
       btnSettings.classList.remove('active');
       btnSettings.textContent = 'Settings';
+      editingCustomThemeId = null;
+      applyTheme(state.settings?.theme);
       renderStreamStatus();
       renderWindowState();
       syncChromeHeight();
@@ -1056,13 +1083,186 @@
     willblockStatusTextEl.textContent = summary;
   }
 
-  function applyTheme(themeId) {
-    const normalized = themeId === 'christmas' ? 'christmas' : 'default';
-    document.documentElement.dataset.theme = normalized;
-    if (themeNavPill) {
-      themeNavPill.textContent = normalized === 'christmas' ? 'Xmas' : 'Dark';
+  const DEFAULT_CUSTOM_COLORS = {
+    bg: '#0e1116',
+    surface: '#161b22',
+    surface2: '#1f2630',
+    border: '#2d3643',
+    text: '#e6edf3',
+    muted: '#8b949e',
+    accent: '#3b82f6',
+  };
+
+  function darkenHex(hex, amount = 0.14) {
+    const clean = String(hex || '').replace(/^#/, '');
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return '#2563eb';
+    const r = Math.max(0, Math.round(Number.parseInt(clean.slice(0, 2), 16) * (1 - amount)));
+    const g = Math.max(0, Math.round(Number.parseInt(clean.slice(2, 4), 16) * (1 - amount)));
+    const b = Math.max(0, Math.round(Number.parseInt(clean.slice(4, 6), 16) * (1 - amount)));
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  }
+
+  function applyCssThemeColors(colors) {
+    const rootStyle = document.documentElement.style;
+    if (!colors) {
+      rootStyle.removeProperty('--bg');
+      rootStyle.removeProperty('--surface');
+      rootStyle.removeProperty('--surface-2');
+      rootStyle.removeProperty('--border');
+      rootStyle.removeProperty('--text');
+      rootStyle.removeProperty('--muted');
+      rootStyle.removeProperty('--accent');
+      rootStyle.removeProperty('--accent-hover');
+      return;
     }
-    for (const card of themeCards) {
+    rootStyle.setProperty('--bg', colors.bg);
+    rootStyle.setProperty('--surface', colors.surface);
+    rootStyle.setProperty('--surface-2', colors.surface2);
+    rootStyle.setProperty('--border', colors.border);
+    rootStyle.setProperty('--text', colors.text);
+    rootStyle.setProperty('--muted', colors.muted);
+    rootStyle.setProperty('--accent', colors.accent);
+    rootStyle.setProperty('--accent-hover', darkenHex(colors.accent, 0.14));
+  }
+
+  function syncThemeBuilderInputs(colors, name = '', editId = null) {
+    const palette = { ...DEFAULT_CUSTOM_COLORS, ...(colors || {}) };
+    for (const [key, input] of Object.entries(themeColorInputs)) {
+      if (input) input.value = palette[key];
+      if (themeHexLabels[key]) themeHexLabels[key].textContent = palette[key];
+    }
+    if (customThemeNameEl) customThemeNameEl.value = name;
+    editingCustomThemeId = editId;
+    if (customThemeFormTitleEl) {
+      customThemeFormTitleEl.textContent = editId ? 'Edit Custom Theme' : 'Create Custom Theme';
+    }
+    if (btnSaveCustomTheme) {
+      btnSaveCustomTheme.textContent = editId ? 'Update & Apply Theme' : 'Save & Apply Theme';
+    }
+    if (btnCancelCustomTheme) {
+      btnCancelCustomTheme.classList.toggle('hidden', !editId);
+    }
+  }
+
+  function readThemeBuilderColors() {
+    const colors = {};
+    for (const [key, defVal] of Object.entries(DEFAULT_CUSTOM_COLORS)) {
+      const val = themeColorInputs[key]?.value;
+      colors[key] = /^#[0-9a-f]{6}$/i.test(String(val || '')) ? String(val).toLowerCase() : defVal;
+    }
+    return colors;
+  }
+
+  function renderCustomThemes(activeId) {
+    if (!themeGridEl) return;
+    for (const el of Array.from(themeGridEl.querySelectorAll('.theme-card.is-custom-card'))) {
+      el.remove();
+    }
+    const list = Array.isArray(state.settings?.customThemes) ? state.settings.customThemes : [];
+    for (const custom of list) {
+      const card = document.createElement('div');
+      card.className = 'theme-card is-custom-card';
+      card.dataset.themeChoice = custom.id;
+      card.setAttribute('role', 'radio');
+      card.setAttribute('tabindex', '0');
+      const isActive = custom.id === activeId;
+      card.classList.toggle('is-active', isActive);
+      card.setAttribute('aria-checked', String(isActive));
+
+      const swatches = document.createElement('div');
+      swatches.className = 'theme-swatches';
+      for (const hex of [custom.colors.bg, custom.colors.surface, custom.colors.surface2, custom.colors.accent, custom.colors.text]) {
+        const sw = document.createElement('span');
+        sw.className = 'theme-swatch';
+        sw.style.background = hex;
+        swatches.appendChild(sw);
+      }
+
+      const title = document.createElement('div');
+      title.className = 'theme-card-title';
+      title.textContent = custom.name;
+
+      const desc = document.createElement('div');
+      desc.className = 'theme-card-desc';
+      desc.textContent = 'Custom color palette';
+
+      const actions = document.createElement('div');
+      actions.className = 'theme-card-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'theme-mini-btn';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        syncThemeBuilderInputs(custom.colors, custom.name, custom.id);
+        document.documentElement.dataset.theme = 'custom';
+        applyCssThemeColors(custom.colors);
+        customThemeNameEl?.focus();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'theme-mini-btn danger';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const existing = Array.isArray(state.settings?.customThemes) ? state.settings.customThemes : [];
+        const nextList = existing.filter((t) => t.id !== custom.id);
+        const nextTheme = state.settings?.theme === custom.id ? 'default' : state.settings?.theme;
+        if (editingCustomThemeId === custom.id) {
+          syncThemeBuilderInputs(DEFAULT_CUSTOM_COLORS, '', null);
+        }
+        state.settings = await api.updateSettings({
+          customThemes: nextList,
+          theme: nextTheme,
+        });
+        renderSettings();
+      });
+
+      actions.append(editBtn, delBtn);
+      card.append(swatches, title, desc, actions);
+
+      const activateCustom = async () => {
+        applyTheme(custom.id);
+        state.settings = await api.updateSettings({ theme: custom.id });
+        renderSettings();
+      };
+      card.addEventListener('click', activateCustom);
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          activateCustom();
+        }
+      });
+
+      themeGridEl.appendChild(card);
+    }
+  }
+
+  function applyTheme(themeId) {
+    const customList = Array.isArray(state.settings?.customThemes) ? state.settings.customThemes : [];
+    const customMatch = customList.find((t) => t.id === themeId);
+    const normalized = customMatch ? customMatch.id : themeId === 'christmas' ? 'christmas' : 'default';
+
+    if (customMatch) {
+      document.documentElement.dataset.theme = 'custom';
+      applyCssThemeColors(customMatch.colors);
+      if (themeNavPill) {
+        themeNavPill.textContent = customMatch.name.slice(0, 10);
+      }
+    } else {
+      document.documentElement.dataset.theme = normalized;
+      applyCssThemeColors(null);
+      if (themeNavPill) {
+        themeNavPill.textContent = normalized === 'christmas' ? 'Xmas' : 'Dark';
+      }
+    }
+
+    renderCustomThemes(normalized);
+
+    const allCards = themeGridEl ? Array.from(themeGridEl.querySelectorAll('.theme-card')) : [];
+    for (const card of allCards) {
       const active = card.dataset.themeChoice === normalized;
       card.classList.toggle('is-active', active);
       card.setAttribute('aria-checked', String(active));
@@ -1675,7 +1875,7 @@
     const activeSec = settingsSections.find((sec) => sec.classList.contains('active'));
     if (!activeSec) return [];
     return Array.from(
-      activeSec.querySelectorAll('input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])')
+      activeSec.querySelectorAll('input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), .theme-card[tabindex="0"]')
     ).filter((el) => el.offsetParent !== null);
   }
 
@@ -1876,7 +2076,10 @@
     }
   }
 
-  for (const card of themeCards) {
+  const builtinThemeCards = themeGridEl
+    ? Array.from(themeGridEl.querySelectorAll('.theme-card[data-theme-choice]'))
+    : [];
+  for (const card of builtinThemeCards) {
     card.addEventListener('click', async () => {
       const chosen = card.dataset.themeChoice === 'christmas' ? 'christmas' : 'default';
       applyTheme(chosen);
@@ -1885,6 +2088,54 @@
       renderSettings();
     });
   }
+
+  for (const [key, input] of Object.entries(themeColorInputs)) {
+    input?.addEventListener('input', () => {
+      if (themeHexLabels[key]) themeHexLabels[key].textContent = String(input.value).toLowerCase();
+      document.documentElement.dataset.theme = 'custom';
+      applyCssThemeColors(readThemeBuilderColors());
+    });
+  }
+
+  btnResetCustomTheme?.addEventListener('click', () => {
+    syncThemeBuilderInputs(DEFAULT_CUSTOM_COLORS, customThemeNameEl?.value || '', editingCustomThemeId);
+    document.documentElement.dataset.theme = 'custom';
+    applyCssThemeColors(DEFAULT_CUSTOM_COLORS);
+    if (customThemeHintEl) customThemeHintEl.textContent = 'Reset to default colors (previewing).';
+  });
+
+  btnCancelCustomTheme?.addEventListener('click', () => {
+    syncThemeBuilderInputs(DEFAULT_CUSTOM_COLORS, '', null);
+    applyTheme(state.settings?.theme);
+    if (customThemeHintEl) customThemeHintEl.textContent = '';
+  });
+
+  btnSaveCustomTheme?.addEventListener('click', async () => {
+    const existing = Array.isArray(state.settings?.customThemes) ? state.settings.customThemes : [];
+    const name = (customThemeNameEl?.value || '').trim() || `Custom ${existing.length + 1}`;
+    const colors = readThemeBuilderColors();
+    const targetId = editingCustomThemeId || `custom-${Date.now()}`;
+    const record = { id: targetId, name, colors };
+    const nextList = editingCustomThemeId
+      ? existing.map((t) => (t.id === editingCustomThemeId ? record : t))
+      : [...existing, record];
+
+    const updated = await api.updateSettings({
+      customThemes: nextList,
+      theme: targetId,
+    });
+    state.settings = updated;
+    syncThemeBuilderInputs(colors, '', null);
+    renderSettings();
+    if (customThemeHintEl) {
+      customThemeHintEl.textContent = `Saved & applied "${name}"`;
+      setTimeout(() => {
+        if (customThemeHintEl.textContent === `Saved & applied "${name}"`) {
+          customThemeHintEl.textContent = '';
+        }
+      }, 2500);
+    }
+  });
 
   for (const chip of vpnChips) {
     chip.addEventListener('click', () => {

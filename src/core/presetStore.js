@@ -28,6 +28,60 @@ const DEFAULT_API_SETTINGS = {
   token: '',
 };
 
+const DEFAULT_CUSTOM_THEME_COLORS = {
+  bg: '#0e1116',
+  surface: '#161b22',
+  surface2: '#1f2630',
+  border: '#2d3643',
+  text: '#e6edf3',
+  muted: '#8b949e',
+  accent: '#3b82f6',
+};
+
+function normalizeHexColor(value, fallback = '#0e1116') {
+  const raw = String(value || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(raw)) {
+    const [, r, g, b] = raw;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+function normalizeCustomTheme(raw, index = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawId = String(raw.id || '').trim().replace(/[^a-z0-9_-]/gi, '');
+  const id = rawId && rawId !== 'default' && rawId !== 'christmas'
+    ? rawId
+    : `custom-${index + 1}-${crypto.randomBytes(3).toString('hex')}`;
+  const name = String(raw.name || '').trim().slice(0, 32) || `Custom ${index + 1}`;
+  const srcColors = raw.colors && typeof raw.colors === 'object' ? raw.colors : {};
+  const colors = {};
+  for (const [k, defVal] of Object.entries(DEFAULT_CUSTOM_THEME_COLORS)) {
+    colors[k] = normalizeHexColor(srcColors[k], defVal);
+  }
+  return { id, name, colors };
+}
+
+function normalizeCustomThemes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set(['default', 'christmas']);
+  for (let i = 0; i < list.length; i += 1) {
+    const item = normalizeCustomTheme(list[i], i);
+    if (!item || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+function resolveActiveThemeId(themeId, customThemes = []) {
+  const raw = String(themeId || 'default').trim();
+  if (raw === 'default' || raw === 'christmas') return raw;
+  return customThemes.some((t) => t.id === raw) ? raw : 'default';
+}
+
 const DEFAULT_SETTINGS = {
   alwaysOnTop: false,
   borderless: false,
@@ -51,6 +105,7 @@ const DEFAULT_SETTINGS = {
   chatOverlayEnabled: false,
   chatOverlayOpacity: 0.7,
   theme: 'default',
+  customThemes: [],
   finderKeywords: '',
   customRulesText: DEFAULT_CUSTOM_RULES,
   windowBounds: { width: 1120, height: 680 },
@@ -82,10 +137,13 @@ class PresetStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw);
         const loadedSettings = parsed.settings || {};
+        const customThemes = normalizeCustomThemes(loadedSettings.customThemes);
         return {
           settings: {
             ...DEFAULT_SETTINGS,
             ...loadedSettings,
+            customThemes,
+            theme: resolveActiveThemeId(loadedSettings.theme, customThemes),
             trainingMistakeHotkey: normalizeTrainingHotkey(
               loadedSettings.trainingMistakeHotkey || loadedSettings.trainingGameHotkey,
               DEFAULT_SETTINGS.trainingMistakeHotkey
@@ -121,8 +179,11 @@ class PresetStore {
   }
 
   getSettings() {
+    const customThemes = normalizeCustomThemes(this.state.settings.customThemes);
     return {
       ...this.state.settings,
+      customThemes,
+      theme: resolveActiveThemeId(this.state.settings.theme, customThemes),
       trainingMistakeHotkey: normalizeTrainingHotkey(
         this.state.settings.trainingMistakeHotkey,
         DEFAULT_SETTINGS.trainingMistakeHotkey
@@ -148,6 +209,16 @@ class PresetStore {
       safePatch.chatOverlayOpacity = normalizeChatOverlayOpacity(
         safePatch.chatOverlayOpacity,
         this.state.settings.chatOverlayOpacity ?? DEFAULT_SETTINGS.chatOverlayOpacity
+      );
+    }
+    const nextCustomThemes = Object.prototype.hasOwnProperty.call(safePatch, 'customThemes')
+      ? normalizeCustomThemes(safePatch.customThemes)
+      : normalizeCustomThemes(this.state.settings.customThemes);
+    safePatch.customThemes = nextCustomThemes;
+    if (Object.prototype.hasOwnProperty.call(safePatch, 'theme') || Object.prototype.hasOwnProperty.call(safePatch, 'customThemes')) {
+      safePatch.theme = resolveActiveThemeId(
+        safePatch.theme ?? this.state.settings.theme,
+        nextCustomThemes
       );
     }
     const nextProxy = safePatch.proxy
@@ -288,5 +359,10 @@ module.exports = {
   DEFAULT_PROXY_SETTINGS,
   DEFAULT_API_SETTINGS,
   DEFAULT_SETTINGS,
+  DEFAULT_CUSTOM_THEME_COLORS,
+  normalizeHexColor,
+  normalizeCustomTheme,
+  normalizeCustomThemes,
+  resolveActiveThemeId,
   PresetStore,
 };

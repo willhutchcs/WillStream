@@ -570,6 +570,85 @@
               </button>
             </div>
           </div>
+
+          <div class="settings-card">
+            <h3 id="custom-theme-form-title">Create Custom Theme</h3>
+            <p class="section-desc" style="margin-bottom: 12px;">
+              Pick custom colors for every part of the UI. Adjusting any color previews it live right away.
+            </p>
+
+            <div class="custom-theme-name-row">
+              <div class="field">
+                <label for="custom-theme-name">Theme Name</label>
+                <input id="custom-theme-name" type="text" maxlength="32" placeholder="e.g. Lakers Gold, Miami Vice" />
+              </div>
+            </div>
+
+            <div class="color-picker-grid">
+              <label class="color-picker-item" for="theme-color-bg">
+                <span class="color-picker-meta">
+                  <strong>App Background</strong>
+                  <code id="theme-hex-bg">#0e1116</code>
+                </span>
+                <input type="color" id="theme-color-bg" value="#0e1116" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-surface">
+                <span class="color-picker-meta">
+                  <strong>Card / Panel Surface</strong>
+                  <code id="theme-hex-surface">#161b22</code>
+                </span>
+                <input type="color" id="theme-color-surface" value="#161b22" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-surface2">
+                <span class="color-picker-meta">
+                  <strong>Elevated Surface</strong>
+                  <code id="theme-hex-surface2">#1f2630</code>
+                </span>
+                <input type="color" id="theme-color-surface2" value="#1f2630" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-border">
+                <span class="color-picker-meta">
+                  <strong>Borders &amp; Dividers</strong>
+                  <code id="theme-hex-border">#2d3643</code>
+                </span>
+                <input type="color" id="theme-color-border" value="#2d3643" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-text">
+                <span class="color-picker-meta">
+                  <strong>Primary Text</strong>
+                  <code id="theme-hex-text">#e6edf3</code>
+                </span>
+                <input type="color" id="theme-color-text" value="#e6edf3" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-muted">
+                <span class="color-picker-meta">
+                  <strong>Secondary / Muted Text</strong>
+                  <code id="theme-hex-muted">#8b949e</code>
+                </span>
+                <input type="color" id="theme-color-muted" value="#8b949e" />
+              </label>
+
+              <label class="color-picker-item" for="theme-color-accent">
+                <span class="color-picker-meta">
+                  <strong>Accent &amp; Highlights</strong>
+                  <code id="theme-hex-accent">#3b82f6</code>
+                </span>
+                <input type="color" id="theme-color-accent" value="#3b82f6" />
+              </label>
+            </div>
+
+            <div class="drawer-actions" style="margin-top: 14px;">
+              <button class="primary-btn" id="btn-save-custom-theme" type="button">Save &amp; Apply Theme</button>
+              <button class="secondary-btn hidden" id="btn-cancel-custom-theme" type="button">Cancel Edit</button>
+              <button class="secondary-btn" id="btn-reset-custom-theme" type="button">Reset Colors</button>
+              <span class="hint" id="custom-theme-hint"></span>
+            </div>
+          </div>
         </div>
 
         <!-- Section 9: External Frontend JS API -->

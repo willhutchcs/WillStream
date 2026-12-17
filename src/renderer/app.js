@@ -57,6 +57,7 @@
   const chkBorderless = document.getElementById('chk-borderless');
   const chkMuted = document.getElementById('chk-muted');
   const chkMenuMusic = document.getElementById('chk-menu-music');
+  const btnMenuMusic = document.getElementById('btn-menu-music');
   const chkChatOverlay = document.getElementById('chk-chat-overlay');
   const rngChatOpacity = document.getElementById('rng-chat-opacity');
   const chatOpacityValueEl = document.getElementById('chat-opacity-value');
@@ -245,6 +246,15 @@
     willblockMusicCtrl.sync(Boolean(shouldPlay && !settingsOpen), state.willblock?.musicUrl || '');
   }
 
+  function renderMenuMusicBtn() {
+    if (!btnMenuMusic) return;
+    const muted = state.settings?.menuMusicEnabled === false;
+    btnMenuMusic.textContent = muted ? 'Music Muted' : 'Mute Music';
+    btnMenuMusic.title = muted ? 'Unmute menu music' : 'Mute menu music';
+    btnMenuMusic.setAttribute('aria-pressed', String(muted));
+    btnMenuMusic.classList.toggle('is-muted-music', muted);
+  }
+
   function syncMenuMusic() {
     const s = state.stream || {};
     const inMenu = !s.active || Boolean(s.isPickerOpen);
@@ -256,6 +266,7 @@
       !s.isMuted &&
       state.settings?.menuMusicEnabled !== false;
     menuMusicCtrl.sync(wantMenuMusic, state.menuMusicUrl || '');
+    renderMenuMusicBtn();
   }
 
   function pickRandomLoadingIcon() {
@@ -952,6 +963,7 @@
     if (chkMenuMusic) {
       chkMenuMusic.checked = s.menuMusicEnabled !== false;
     }
+    renderMenuMusicBtn();
     const trainingOn = s.trainingEnabled !== false;
     const mistakeKey = s.trainingMistakeHotkey || 'F6';
     if (chkTrainingEnabled) {
@@ -1811,6 +1823,13 @@
   chkMenuMusic?.addEventListener('change', async () => {
     const updated = await api.updateSettings({ menuMusicEnabled: chkMenuMusic.checked });
     state.settings = updated;
+    syncMenuMusic();
+  });
+  btnMenuMusic?.addEventListener('click', async () => {
+    const nextEnabled = state.settings?.menuMusicEnabled === false;
+    const updated = await api.updateSettings({ menuMusicEnabled: nextEnabled });
+    state.settings = updated;
+    renderSettings();
     syncMenuMusic();
   });
   chkChatOverlay?.addEventListener('change', async () => {

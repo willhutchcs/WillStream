@@ -107,6 +107,7 @@
     tabNba: document.getElementById('tab-nba'),
     tabNfl: document.getElementById('tab-nfl'),
     multistreamWatchBtn: document.getElementById('btn-multistream-watch'),
+    menuMusicBtn: document.getElementById('btn-menu-music'),
     refreshBtn: document.getElementById('btn-scoreboard-refresh'),
     settingsBtn: document.getElementById('btn-scoreboard-settings'),
     errorBanner: document.getElementById('scoreboard-error'),
@@ -555,6 +556,7 @@
       dom.tabNba,
       dom.tabNfl,
       dom.multistreamWatchBtn,
+      dom.menuMusicBtn,
       dom.refreshBtn,
       dom.settingsBtn,
     ].filter((el) => el && !el.classList.contains('hidden') && !el.disabled);

@@ -395,6 +395,7 @@ test('renderer index.html integrates NBA/NFL tabs, separate Settings button, mul
   assert.doesNotMatch(html, /id="btn-finder-run"/);
   assert.doesNotMatch(html, /id="welcome-preset-grid"/);
   assert.match(html, /id="sel-willblock-mode"/);
+  assert.match(html, /id="btn-menu-music"/);
   assert.match(html, /data-theme-choice="christmas"/);
   assert.match(html, /xmas-lights-row/);
   assert.match(html, /xmas-snowman-mascot/);

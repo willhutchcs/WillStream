@@ -338,6 +338,12 @@ textarea:focus {
   border-color: #4b5563;
 }
 
+.scoreboard-controls .secondary-btn.is-muted-music {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
 .stream-strip-actions .primary-btn.active {
   background: var(--accent-hover);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);

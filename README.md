@@ -63,6 +63,18 @@ npm test
 | `Arrow Keys` + `Enter` / `Esc` | Highlight & Activate Floating iOS Notifications |
 | `Esc` / `G` | Return Stream from Game Corner PiP |
 
+### KUNSI MX3 Pro Remote Controls
+
+WillStream works out of the box with both the air-mouse/D-pad side and QWERTY back side of the **KUNSI MX3 Pro** 2.4GHz USB remote (Windows, Linux, & Raspberry Pi):
+
+- **D-Pad (`Up` / `Down` / `Left` / `Right`) + `OK`**: Navigate scoreboard games, top bar buttons, Settings, and floating iOS notifications.
+- **`Play / Pause`**: Launch focused game on the scoreboard, or pause/play the stream video while watching.
+- **`Back` / `Return`**: Universal back (dismisses notifications, closes drawer/PiP/Settings, or stops stream back to Home).
+- **`Home`**: Jumps back to the Scoreboard home page from anywhere.
+- **`Menu`**: Opens/closes Settings from anywhere.
+- **`PG+` / `PG-` (`PageUp` / `PageDown`)**: Switches focused stream pane in Multistream, toggles Chat/Manual Ad Break in single-stream, or scrolls faster on the scoreboard.
+- **`Stop`**: Stops active stream(s) back to Home.
+
 ## Local HTTP API (`http://127.0.0.1:17845`)
 
 WillStream exposes a configurable local HTTP+JSON API (`Settings → External JS API`) with `/api/health`, `/api/status`, `/api/find`, `/api/watch`, `/api/stop`, `/api/sources`, and `/api/window`.

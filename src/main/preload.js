@@ -124,6 +124,11 @@ contextBridge.exposeInMainWorld('willstream', {
     ipcRenderer.on('window:state', listener);
     return () => ipcRenderer.removeListener('window:state', listener);
   },
+  onRemoteCommand: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('remote:command', listener);
+    return () => ipcRenderer.removeListener('remote:command', listener);
+  },
   onWillblockSampleSaved: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('willblock:sample-saved', listener);

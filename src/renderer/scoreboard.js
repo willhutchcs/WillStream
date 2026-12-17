@@ -644,7 +644,12 @@
         selectGame(targetId, true);
         return;
       }
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === ' ') {
+        return;
+      }
+      if (e.key === 'Select' || e.key === 'Execute') {
+        e.preventDefault();
+        document.activeElement?.click?.();
         return;
       }
     }
@@ -690,6 +695,12 @@
         }
         nextIndex = currentIndex - cols;
         break;
+      case 'PageDown':
+        nextIndex = Math.min(total - 1, currentIndex + cols * 2);
+        break;
+      case 'PageUp':
+        nextIndex = Math.max(0, currentIndex - cols * 2);
+        break;
       case 'Home':
         nextIndex = 0;
         break;
@@ -702,10 +713,16 @@
         activateGame(state.games[currentIndex]);
         return;
       case 'Enter':
+      case 'NumpadEnter':
+      case 'Select':
+      case 'Execute':
       case ' ':
         if (document.activeElement?.tagName !== 'BUTTON' || document.activeElement.classList.contains('game-tile')) {
           e.preventDefault();
           activateGame(state.games[currentIndex]);
+        } else {
+          e.preventDefault();
+          document.activeElement.click();
         }
         return;
       default:
@@ -1041,6 +1058,16 @@
     isGameWatchedInSlots,
     showToast,
     openMultistreamDrawer,
+    activateFocused() {
+      const target = state.games.find((g) => g.gameId === state.selectedGameId) || state.games[0];
+      if (target) return activateGame(target);
+    },
+    focusToolbarTop() {
+      focusClosestToolbarControl(null);
+    },
+    toggleLeague() {
+      setLeague(state.league === 'nba' ? 'nfl' : 'nba');
+    },
     refresh() {
       return loadScoreboard(false);
     },

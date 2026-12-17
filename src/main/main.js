@@ -48,6 +48,7 @@ const { computeStreamLayoutBounds } = require('../core/streamLayout');
 const { getScoreboard } = require('../core/scoreboardClient');
 const { ClutchTracker } = require('../core/clutchDetector');
 const { checkForGitUpdates, applyGitUpdate, getLocalGitHeadSync } = require('../core/gitUpdater');
+const { isConfirmKey, mapRemoteKeyAction } = require('../core/remoteControl');
 const {
   buildFloatingNotifications,
   reconcileNotificationFocus,
@@ -648,7 +649,7 @@ function attachShortcuts(webContents) {
           sendFloatingNotificationsData();
           return;
         }
-        if (input.key === 'Enter' && !input.isAutoRepeat && !mod && !input.alt && !input.meta && !input.control) {
+        if (isConfirmKey(input.key) && !input.isAutoRepeat && !mod && !input.alt && !input.meta && !input.control) {
           event.preventDefault();
           executeFocusedNotificationAction();
           return;
@@ -658,6 +659,29 @@ function attachShortcuts(webContents) {
           dismissFocusedFloatingNotification();
           return;
         }
+      }
+    }
+    if (!input.isAutoRepeat) {
+      const focused = getFocusedSlot();
+      const inRetroGame = Boolean(
+        focused &&
+        isSlotOverlayShown(focused) &&
+        getWillblockMode() === 'game' &&
+        !focused.gamePiPActive &&
+        !focused.manualAdActive
+      );
+      const remoteCmd = mapRemoteKeyAction(input, {
+        hasStream: streamSlots.length > 0,
+        slotsCount: streamSlots.length,
+        settingsOpen: isSettingsOpen,
+        pickerOpen: isPickerOpen,
+        hasFloatingNotif: hasVisibleFloatingNotifications(),
+        inRetroGame,
+      });
+      if (remoteCmd && remoteCmd.action !== 'confirm') {
+        if (remoteCmd.preventDefault) event.preventDefault();
+        handleRemoteCommand(remoteCmd.action);
+        return;
       }
     }
     if (
@@ -1854,6 +1878,144 @@ function dismissFocusedFloatingNotification() {
     gameId: activeItem.gameId,
     phase: activeItem.phase,
   });
+}
+
+async function toggleFocusedVideoPlayPause() {
+  const focused = getFocusedSlot();
+  if (!focused || !focused.view || focused.view.webContents.isDestroyed()) return false;
+  const wc = focused.view.webContents;
+  if (!wc.mainFrame) return false;
+  const toggleScript = `(() => {
+    const videos = Array.from(document.querySelectorAll('video'));
+    if (videos.length === 0) return false;
+    let best = videos[0];
+    let bestArea = 0;
+    for (const v of videos) {
+      const a = (v.videoWidth || 0) * (v.videoHeight || 0);
+      if (a >= bestArea) {
+        best = v;
+        bestArea = a;
+      }
+    }
+    if (best.paused) {
+      best.play?.().catch(() => {});
+    } else {
+      best.pause?.();
+    }
+    return true;
+  })()`;
+  for (const frame of wc.mainFrame.framesInSubtree) {
+    const ok = await frame.executeJavaScript(toggleScript, true).catch(() => false);
+    if (ok) return true;
+  }
+  return false;
+}
+
+function cycleFocusedStreamSlot(delta) {
+  if (streamSlots.length < 2) return;
+  const curIdx = Math.max(0, streamSlots.findIndex((s) => s.id === focusedSlotId));
+  const nextIdx = (curIdx + delta + streamSlots.length) % streamSlots.length;
+  const nextSlot = streamSlots[nextIdx];
+  if (!nextSlot) return;
+  focusedSlotId = nextSlot.id;
+  for (const s of streamSlots) {
+    s.isMuted = s.id !== nextSlot.id;
+  }
+  syncAudioMuteState();
+  updateStreamBounds();
+  sendChatOverlayData(nextSlot);
+  sendToUI('stream:status', getStreamSnapshot());
+}
+
+async function handleRemoteCommand(action) {
+  if (action === 'toggle-settings') {
+    sendToUI('remote:command', { action: 'toggle-settings' });
+    return;
+  }
+  if (action === 'go-home') {
+    if (isSettingsOpen) {
+      sendToUI('remote:command', { action: 'close-settings' });
+    }
+    if (streamSlots.length > 0) {
+      await stopAllStreams();
+    } else {
+      sendToUI('remote:command', { action: 'focus-home-top' });
+    }
+    return;
+  }
+  if (action === 'back') {
+    if (hasVisibleFloatingNotifications()) {
+      dismissFocusedFloatingNotification();
+      return;
+    }
+    if (isSettingsOpen) {
+      sendToUI('remote:command', { action: 'close-settings' });
+      return;
+    }
+    if (sideDrawerWidth > 0) {
+      sideDrawerWidth = 0;
+      updateStreamBounds();
+      sendToUI('stream:status', getStreamSnapshot());
+      return;
+    }
+    const focused = getFocusedSlot();
+    if (focused && (focused.gamePiPActive || focused.manualAdActive)) {
+      returnFromGamePiP(focused.id);
+      return;
+    }
+    if (isPickerOpen) {
+      isPickerOpen = false;
+      updateStreamBounds();
+      sendToUI('stream:status', getStreamSnapshot());
+      return;
+    }
+    if (streamSlots.length > 0) {
+      await stopAllStreams();
+      return;
+    }
+    sendToUI('remote:command', { action: 'focus-home-top' });
+    return;
+  }
+  if (action === 'stop') {
+    if (streamSlots.length > 0) {
+      await stopAllStreams();
+    }
+    return;
+  }
+  if (action === 'play-pause') {
+    if (streamSlots.length > 0 && !isSettingsOpen && !isPickerOpen) {
+      await toggleFocusedVideoPlayPause();
+    } else if (!isSettingsOpen && streamSlots.length === 0) {
+      sendToUI('remote:command', { action: 'activate-focused' });
+    }
+    return;
+  }
+  if (action === 'next' || action === 'prev') {
+    if (streamSlots.length > 1 && !isSettingsOpen && !isPickerOpen) {
+      cycleFocusedStreamSlot(action === 'next' ? 1 : -1);
+    } else if (!isSettingsOpen && streamSlots.length === 0) {
+      sendToUI('remote:command', { action: 'switch-league' });
+    }
+    return;
+  }
+  if (action === 'focus-next-slot') {
+    cycleFocusedStreamSlot(1);
+    return;
+  }
+  if (action === 'focus-prev-slot') {
+    cycleFocusedStreamSlot(-1);
+    return;
+  }
+  if (action === 'toggle-chat') {
+    setChatOverlayEnabled(!Boolean(presetStore?.getSettings()?.chatOverlayEnabled));
+    return;
+  }
+  if (action === 'toggle-manual-ad') {
+    const focused = getFocusedSlot();
+    if (focused && focused.active && !focused.loading) {
+      toggleManualAd(focused.id);
+    }
+  }
 }
 
 function destroySlotChatWatcher(slot) {

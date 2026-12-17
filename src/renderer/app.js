@@ -1924,7 +1924,7 @@
       });
       return;
     }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack') {
       e.preventDefault();
       setSettingsScreenOpen(false);
       return;
@@ -1960,7 +1960,7 @@
         if (last?.dataset?.section) switchSettingsSection(last.dataset.section);
         return;
       }
-      if (e.key === 'ArrowRight' || (e.key === 'Enter' && document.activeElement?.dataset?.section)) {
+      if (e.key === 'ArrowRight' || ((e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === 'Select' || e.key === 'Execute') && document.activeElement?.dataset?.section)) {
         e.preventDefault();
         const controls = getActiveSectionControls();
         controls[0]?.focus();
@@ -2011,10 +2011,15 @@
       }
       return;
     }
-    if (e.key === 'Enter' && activeEl?.tagName === 'INPUT' && activeEl.type === 'checkbox') {
-      e.preventDefault();
-      activeEl.checked = !activeEl.checked;
-      activeEl.dispatchEvent(new Event('change', { bubbles: true }));
+    if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === 'Select' || e.key === 'Execute') {
+      if (activeEl?.tagName === 'INPUT' && activeEl.type === 'checkbox') {
+        e.preventDefault();
+        activeEl.checked = !activeEl.checked;
+        activeEl.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (e.key === 'Select' || e.key === 'Execute') {
+        e.preventDefault();
+        activeEl?.click?.();
+      }
     }
   }
 
@@ -2437,6 +2442,26 @@
 
   api.onClutchExecuteAction?.(({ append, alert }) => {
     actOnClutchAlert(Boolean(append), alert || null);
+  });
+
+  api.onRemoteCommand?.(({ action }) => {
+    if (action === 'toggle-settings') {
+      setSettingsScreenOpen(!settingsOpen);
+    } else if (action === 'close-settings') {
+      if (settingsOpen) setSettingsScreenOpen(false);
+    } else if (action === 'activate-focused') {
+      if (!settingsOpen && !state.stream?.active) {
+        window.WillStreamScoreboard?.activateFocused?.();
+      }
+    } else if (action === 'focus-home-top') {
+      if (!settingsOpen && !state.stream?.active) {
+        window.WillStreamScoreboard?.focusToolbarTop?.();
+      }
+    } else if (action === 'switch-league') {
+      if (!settingsOpen && !state.stream?.active) {
+        window.WillStreamScoreboard?.toggleLeague?.();
+      }
+    }
   });
 
   api.onBlockedEvent((data) => {

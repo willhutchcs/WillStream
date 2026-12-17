@@ -249,8 +249,9 @@
   function renderMenuMusicBtn() {
     if (!btnMenuMusic) return;
     const muted = state.settings?.menuMusicEnabled === false;
-    btnMenuMusic.textContent = muted ? 'Music Muted' : 'Mute Music';
-    btnMenuMusic.title = muted ? 'Unmute menu music' : 'Mute menu music';
+    const label = muted ? 'Unmute menu music' : 'Mute menu music';
+    btnMenuMusic.title = label;
+    btnMenuMusic.setAttribute('aria-label', label);
     btnMenuMusic.setAttribute('aria-pressed', String(muted));
     btnMenuMusic.classList.toggle('is-muted-music', muted);
   }

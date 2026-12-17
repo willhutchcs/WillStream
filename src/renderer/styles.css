@@ -338,6 +338,28 @@ textarea:focus {
   border-color: #4b5563;
 }
 
+.scoreboard-controls .secondary-btn.menu-music-btn {
+  width: 36px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-music-btn .speaker-mute-x {
+  display: none;
+}
+
+.menu-music-btn.is-muted-music .speaker-waves {
+  display: none;
+}
+
+.menu-music-btn.is-muted-music .speaker-mute-x {
+  display: block;
+}
+
 .scoreboard-controls .secondary-btn.is-muted-music {
   background: rgba(239, 68, 68, 0.16);
   border-color: rgba(239, 68, 68, 0.45);

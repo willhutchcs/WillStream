@@ -790,7 +790,15 @@
               <button id="tab-nfl" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="nfl">NFL</button>
             </div>
             <button id="btn-multistream-watch" class="primary-btn hidden" type="button">Watch (0)</button>
-            <button id="btn-menu-music" class="secondary-btn" type="button" title="Mute / Unmute menu music" aria-pressed="false">Mute Music</button>
+            <button id="btn-menu-music" class="secondary-btn menu-music-btn" type="button" title="Mute menu music" aria-label="Mute menu music" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"></polygon>
+                <path class="speaker-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path class="speaker-waves" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                <line class="speaker-mute-x" x1="22" y1="9" x2="16" y2="15"></line>
+                <line class="speaker-mute-x" x1="16" y1="9" x2="22" y2="15"></line>
+              </svg>
+            </button>
             <button id="btn-scoreboard-refresh" class="secondary-btn" type="button" title="Refresh scores (R)">Refresh</button>
             <button id="btn-scoreboard-settings" class="scoreboard-settings-btn" type="button" title="Open Settings">Settings</button>
           </div>

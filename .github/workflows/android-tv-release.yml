@@ -48,13 +48,16 @@ jobs:
       - name: Build APK
         working-directory: android-tv
         run: |
-          ./gradlew --no-daemon :app:assembleDebug
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
           cp app/build/outputs/apk/debug/app-debug.apk WillStream-TV-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk WillStream-TV.apk
 
       - name: Publish release and APK
         uses: softprops/action-gh-release@v2.6.2
         with:
           generate_release_notes: true
-          files: android-tv/WillStream-TV-debug.apk
+          files: |
+            android-tv/WillStream-TV.apk
+            android-tv/WillStream-TV-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -37,11 +37,13 @@ Requires **JDK 17+** (JDK 21 works) and the **Android SDK** (`platform-35` & `bu
 ### Option B: Command Line
 ```bash
 cd android-tv
-gradle assembleDebug   # or ./gradlew assembleDebug once wrapper is generated
+./gradlew assembleRelease   # standard app id: com.willstream.tv
+./gradlew assembleDebug     # development app id: com.willstream.tv.debug
 ```
 
-APK output:
-`android-tv/app/build/outputs/apk/debug/app-debug.apk`
+APK outputs:
+- `app/build/outputs/apk/release/app-release.apk`
+- `app/build/outputs/apk/debug/app-debug.apk`
 
 Sideload to Android TV / Fire TV:
 ```bash
@@ -60,7 +62,7 @@ Open **Settings → App Updates** and choose **Check for Updates**. The app chec
 
 The app is configured for the private `Loganpnorton/WillStream` repo. Enter a fine-grained GitHub token with **Contents: Read-only** access in the App Updates screen; it is encrypted with Android Keystore on the TV. The token is required because GitHub does not serve private release metadata or APKs anonymously.
 
-Release tags use `vMAJOR.MINOR.PATCH` form, such as `v1.1.1`. Before a future release, bump `versionName` and `versionCode` in `app/build.gradle.kts`, commit the changes, and push a matching tag. The workflow builds the debug APK and publishes it as `WillStream-TV-debug.apk`. It signs releases with the `WILLSTREAM_DEBUG_KEYSTORE_BASE64` Actions secret so updates can replace the installed debug APK without a signature mismatch. Keep using that signing key for future releases.
+Release tags use `vMAJOR.MINOR.PATCH` form, such as `v1.1.1`. Before a future release, bump `versionName` and `versionCode` in `app/build.gradle.kts`, commit the changes, and push a matching tag. The workflow publishes both `WillStream-TV.apk` (release) and `WillStream-TV-debug.apk` (debug). Both variants use the preserved local Android signing key supplied through the `WILLSTREAM_DEBUG_KEYSTORE_BASE64` Actions secret, so future in-app updates can replace either installed app without a signature mismatch. Keep using that key for updates.
 
 ## Remote Controls
 - **D-Pad + OK**: Navigate scoreboard, launch game, or open player control bar.

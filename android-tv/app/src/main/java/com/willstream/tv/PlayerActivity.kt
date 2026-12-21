@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -128,8 +129,12 @@ class PlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (idx == focusedIndex && prefs.autoFallbackEnabled) {
-                        showFallbackPrompt("Stream error — switch to backup source?")
+                    if (idx == focusedIndex) {
+                        if (prefs.autoFallbackEnabled) {
+                            showFallbackPrompt("Playback failed (${error.errorCodeName}) — switch source?")
+                        } else {
+                            showToast("Playback failed: ${error.errorCodeName}")
+                        }
                     }
                 }
             })
@@ -277,7 +282,12 @@ class PlayerActivity : AppCompatActivity() {
         slot.bufferingStartedAt = 0L
 
         val targetUrl = cand.proxyUrl.ifBlank { cand.manifestUrl }
-        val mediaItem = MediaItem.fromUri(Uri.parse(targetUrl))
+        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
+        when (cand.kind.lowercase()) {
+            "hls", "m3u8" -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            "dash", "mpd" -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+        val mediaItem = mediaItemBuilder.build()
         slot.player.setMediaItem(mediaItem)
         slot.player.prepare()
         slot.player.playWhenReady = true

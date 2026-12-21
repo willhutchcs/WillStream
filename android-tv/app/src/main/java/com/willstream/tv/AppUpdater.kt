@@ -53,7 +53,7 @@ object GitHubAppUpdater {
             val versionName = tagName.removePrefix("v").removePrefix("V")
                 .substringBefore('+').substringBefore('-')
             val latestParts = parseVersion(tagName)
-                ?: throw IOException("Release tag must use vMAJOR.MINOR.PATCH, for example v1.1.3.")
+                ?: throw IOException("Release tag must use vMAJOR.MINOR.PATCH, for example v1.1.4.")
             val currentParts = parseVersion(currentVersion)
                 ?: throw IOException("Installed app version is not a valid MAJOR.MINOR.PATCH version.")
 

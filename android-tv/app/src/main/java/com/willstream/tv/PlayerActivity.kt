@@ -283,9 +283,12 @@ class PlayerActivity : AppCompatActivity() {
 
         val targetUrl = cand.proxyUrl.ifBlank { cand.manifestUrl }
         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
-        when (cand.kind.lowercase()) {
-            "hls", "m3u8" -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            "dash", "mpd" -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        val streamKind = cand.kind.lowercase()
+        when {
+            streamKind.startsWith("hls") || streamKind == "m3u8" ->
+                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            streamKind == "dash" || streamKind == "mpd" ->
+                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
         }
         val mediaItem = mediaItemBuilder.build()
         slot.player.setMediaItem(mediaItem)

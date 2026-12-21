@@ -1,0 +1,509 @@
+package com.willstream.tv
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.TextureView
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.annotation.OptIn
+import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+
+@OptIn(UnstableApi::class)
+class PlayerActivity : AppCompatActivity() {
+
+    private data class SlotRuntime(
+        val payload: StreamSlotPayload,
+        val container: FrameLayout,
+        val playerView: PlayerView,
+        val player: ExoPlayer,
+        var candidateIndex: Int = 0,
+        var consecutiveAds: Int = 0,
+        var adBlocked: Boolean = false,
+        var manualAd: Boolean = false,
+        var lastJpeg: ByteArray? = null,
+        var lastLabel: String = "game",
+        var bufferingStartedAt: Long = 0L
+    )
+
+    private lateinit var prefs: Prefs
+    private lateinit var api: ApiClient
+    private val bg = Executors.newCachedThreadPool()
+    private val ui = Handler(Looper.getMainLooper())
+
+    private val slots = ArrayList<SlotRuntime>()
+    private var focusedIndex = 0
+    private var focusLayout = false
+    private var isMuted = false
+    private var willblockOverlayLoaded = false
+    private var musicPlayer: ExoPlayer? = null
+    private var willblockBusy = false
+
+    private lateinit var panesContainer: FrameLayout
+    private lateinit var willblockOverlay: FrameLayout
+    private lateinit var willblockImage: ImageView
+    private lateinit var willblockTitle: TextView
+    private lateinit var fallbackPrompt: View
+    private lateinit var fallbackText: TextView
+    private lateinit var controlsBar: View
+    private lateinit var playerTitle: TextView
+    private lateinit var playerMeta: TextView
+    private lateinit var playerToast: TextView
+
+    private val hideControlsRunnable = Runnable { controlsBar.visibility = View.GONE }
+    private val hideToastRunnable = Runnable { playerToast.visibility = View.GONE }
+
+    private val monitorRunnable = object : Runnable {
+        override fun run() {
+            checkBuffering()
+            pollWillblock()
+            ui.postDelayed(this, 3000L)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_player)
+
+        prefs = Prefs(this)
+        api = ApiClient(prefs)
+
+        panesContainer = findViewById(R.id.panesContainer)
+        willblockOverlay = findViewById(R.id.willblockOverlay)
+        willblockImage = findViewById(R.id.willblockImage)
+        willblockTitle = findViewById(R.id.willblockTitle)
+        fallbackPrompt = findViewById(R.id.fallbackPrompt)
+        fallbackText = findViewById(R.id.fallbackText)
+        controlsBar = findViewById(R.id.controlsBar)
+        playerTitle = findViewById(R.id.playerTitle)
+        playerMeta = findViewById(R.id.playerMeta)
+        playerToast = findViewById(R.id.playerToast)
+
+        val payloads = (intent.getSerializableExtra(EXTRA_SLOTS) as? ArrayList<StreamSlotPayload>) ?: ArrayList()
+        if (payloads.isEmpty()) {
+            finish()
+            return
+        }
+
+        val dataSourceFactory = OkHttpDataSource.Factory(api.http)
+
+        for ((idx, payload) in payloads.take(4).withIndex()) {
+            val container = FrameLayout(this)
+            val playerView = layoutInflater.inflate(R.layout.item_player_view, container, false) as PlayerView
+            val player = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .build()
+            playerView.player = player
+            container.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            panesContainer.addView(container)
+
+            val runtime = SlotRuntime(payload, container, playerView, player)
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_BUFFERING) {
+                        if (runtime.bufferingStartedAt == 0L) runtime.bufferingStartedAt = System.currentTimeMillis()
+                    } else {
+                        runtime.bufferingStartedAt = 0L
+                        if (idx == focusedIndex) fallbackPrompt.visibility = View.GONE
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (idx == focusedIndex && prefs.autoFallbackEnabled) {
+                        showFallbackPrompt("Stream error — switch to backup source?")
+                    }
+                }
+            })
+
+            slots.add(runtime)
+            loadCandidate(runtime, 0)
+        }
+
+        bindButtons()
+        panesContainer.post {
+            applyLayout()
+            syncAudio()
+            updateControlsText()
+        }
+
+        preloadWillblockOverlay()
+        ui.postDelayed(monitorRunnable, 3000L)
+    }
+
+    private fun bindButtons() {
+        findViewById<Button>(R.id.btnNextSource).setOnClickListener { switchToNextCandidate(focusedSlot()) }
+        findViewById<Button>(R.id.btnLayoutToggle).setOnClickListener {
+            focusLayout = !focusLayout
+            applyLayout()
+            showToast(if (focusLayout) "Layout: Focus" else "Layout: Grid")
+        }
+        findViewById<Button>(R.id.btnMuteToggle).setOnClickListener {
+            isMuted = !isMuted
+            syncAudio()
+            showToast(if (isMuted) "Audio Muted" else "Audio Unmuted")
+        }
+        findViewById<Button>(R.id.btnManualAd).setOnClickListener {
+            val s = focusedSlot() ?: return@setOnClickListener
+            s.manualAd = !s.manualAd
+            syncWillblockOverlay()
+            showToast(if (s.manualAd) "Manual Ad Break ON" else "Manual Ad Break OFF")
+        }
+        findViewById<Button>(R.id.btnWrongRead).setOnClickListener { reportWrongRead() }
+        findViewById<Button>(R.id.btnExitPlayer).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btnFallbackSwitch).setOnClickListener {
+            fallbackPrompt.visibility = View.GONE
+            switchToNextCandidate(focusedSlot())
+        }
+        findViewById<Button>(R.id.btnFallbackDismiss).setOnClickListener {
+            fallbackPrompt.visibility = View.GONE
+            focusedSlot()?.bufferingStartedAt = 0L
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val controlsVisible = controlsBar.visibility == View.VISIBLE
+        when (keyCode) {
+            KeyEvent.KEYCODE_BACK -> {
+                if (controlsVisible) {
+                    controlsBar.visibility = View.GONE
+                    return true
+                }
+                val s = focusedSlot()
+                if (s != null && s.manualAd) {
+                    s.manualAd = false
+                    syncWillblockOverlay()
+                    return true
+                }
+                finish()
+                return true
+            }
+            KeyEvent.KEYCODE_MENU -> {
+                toggleControls()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (!controlsVisible) {
+                    toggleControls()
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                val p = focusedSlot()?.player ?: return true
+                if (p.isPlaying) p.pause() else p.play()
+                showToast(if (p.isPlaying) "Playing" else "Paused")
+                return true
+            }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                if (slots.size > 1) {
+                    stepFocus(1)
+                } else {
+                    switchToNextCandidate(focusedSlot())
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                if (slots.size > 1) {
+                    stepFocus(-1)
+                } else {
+                    val s = focusedSlot()
+                    if (s != null) {
+                        s.manualAd = !s.manualAd
+                        syncWillblockOverlay()
+                    }
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun focusedSlot(): SlotRuntime? = slots.getOrNull(focusedIndex)
+
+    private fun stepFocus(delta: Int) {
+        if (slots.isEmpty()) return
+        focusedIndex = (focusedIndex + delta + slots.size) % slots.size
+        applyLayout()
+        syncAudio()
+        syncWillblockOverlay()
+        updateControlsText()
+        focusedSlot()?.let { showToast("Focus: ${it.payload.title}") }
+    }
+
+    private fun toggleControls() {
+        if (controlsBar.visibility == View.VISIBLE) {
+            controlsBar.visibility = View.GONE
+            ui.removeCallbacks(hideControlsRunnable)
+        } else {
+            updateControlsText()
+            controlsBar.visibility = View.VISIBLE
+            findViewById<Button>(R.id.btnNextSource).requestFocus()
+            ui.removeCallbacks(hideControlsRunnable)
+            ui.postDelayed(hideControlsRunnable, 8000L)
+        }
+    }
+
+    private fun updateControlsText() {
+        val s = focusedSlot() ?: return
+        val cand = s.payload.candidates.getOrNull(s.candidateIndex)
+        playerTitle.text = "${s.payload.title}  —  ${cand?.title ?: "Stream"}"
+        val idxText = "${s.candidateIndex + 1}/${s.payload.candidates.size}"
+        playerMeta.text = listOf(cand?.qualityLabel().orEmpty(), "Source $idxText").filter { it.isNotBlank() }.joinToString("  •  ")
+    }
+
+    private fun loadCandidate(slot: SlotRuntime, index: Int) {
+        val cand = slot.payload.candidates.getOrNull(index) ?: return
+        slot.candidateIndex = index
+        slot.consecutiveAds = 0
+        slot.adBlocked = false
+        slot.bufferingStartedAt = 0L
+
+        val targetUrl = cand.proxyUrl.ifBlank { cand.manifestUrl }
+        val mediaItem = MediaItem.fromUri(Uri.parse(targetUrl))
+        slot.player.setMediaItem(mediaItem)
+        slot.player.prepare()
+        slot.player.playWhenReady = true
+        updateControlsText()
+        syncWillblockOverlay()
+    }
+
+    private fun switchToNextCandidate(slot: SlotRuntime?) {
+        if (slot == null || slot.payload.candidates.size <= 1) {
+            showToast("No backup sources available")
+            return
+        }
+        val next = (slot.candidateIndex + 1) % slot.payload.candidates.size
+        loadCandidate(slot, next)
+        val cand = slot.payload.candidates[next]
+        showToast("Switched to ${cand.title} (${cand.qualityLabel().ifBlank { "auto" }})")
+    }
+
+    private fun applyLayout() {
+        val w = panesContainer.width
+        val h = panesContainer.height
+        if (w <= 0 || h <= 0) return
+
+        val n = slots.size
+        for ((i, slot) in slots.withIndex()) {
+            val lp = FrameLayout.LayoutParams(w, h)
+            when {
+                n == 1 -> {
+                    lp.width = w; lp.height = h; lp.leftMargin = 0; lp.topMargin = 0
+                }
+                n == 2 -> {
+                    if (focusLayout) {
+                        if (i == focusedIndex) {
+                            lp.width = w; lp.height = h; lp.leftMargin = 0; lp.topMargin = 0
+                        } else {
+                            lp.width = w / 3; lp.height = h / 3; lp.leftMargin = w - lp.width - 20; lp.topMargin = h - lp.height - 20
+                            slot.container.bringToFront()
+                        }
+                    } else {
+                        lp.width = w / 2; lp.height = h; lp.leftMargin = i * (w / 2); lp.topMargin = 0
+                    }
+                }
+                else -> {
+                    if (focusLayout && i == focusedIndex) {
+                        lp.width = w; lp.height = h; lp.leftMargin = 0; lp.topMargin = 0
+                    } else if (focusLayout) {
+                        val thumbSlot = if (i < focusedIndex) i else i - 1
+                        val tw = w / 4
+                        val th = h / 4
+                        lp.width = tw; lp.height = th
+                        lp.leftMargin = w - tw - 16
+                        lp.topMargin = 16 + thumbSlot * (th + 10)
+                        slot.container.bringToFront()
+                    } else {
+                        val col = i % 2
+                        val row = i / 2
+                        lp.width = w / 2; lp.height = h / 2
+                        lp.leftMargin = col * (w / 2)
+                        lp.topMargin = row * (h / 2)
+                    }
+                }
+            }
+            slot.container.layoutParams = lp
+            slot.container.setBackgroundResource(
+                if (n > 1 && i == focusedIndex) R.drawable.pane_border_focused else R.drawable.pane_border_normal
+            )
+            slot.container.setPadding(if (n > 1) 4 else 0, if (n > 1) 4 else 0, if (n > 1) 4 else 0, if (n > 1) 4 else 0)
+        }
+    }
+
+    private fun syncAudio() {
+        val showAdMusic = shouldShowWillblockOverlay() && prefs.willblockMusicEnabled
+        for ((i, slot) in slots.withIndex()) {
+            val activeAudio = !isMuted && i == focusedIndex && !showAdMusic
+            slot.player.volume = if (activeAudio) 1f else 0f
+        }
+        if (showAdMusic) {
+            startAdMusic()
+        } else {
+            musicPlayer?.pause()
+        }
+    }
+
+    private fun checkBuffering() {
+        if (!prefs.autoFallbackEnabled) return
+        val s = focusedSlot() ?: return
+        if (s.bufferingStartedAt > 0L && System.currentTimeMillis() - s.bufferingStartedAt > 6500L) {
+            if (s.payload.candidates.size > 1) {
+                showFallbackPrompt("Stream is buffering — switch to backup source?")
+            }
+        }
+    }
+
+    private fun showFallbackPrompt(msg: String) {
+        fallbackText.text = msg
+        fallbackPrompt.visibility = View.VISIBLE
+        findViewById<Button>(R.id.btnFallbackSwitch).requestFocus()
+    }
+
+    private fun shouldShowWillblockOverlay(): Boolean {
+        val s = focusedSlot() ?: return false
+        return s.manualAd || s.adBlocked
+    }
+
+    private fun syncWillblockOverlay() {
+        val show = shouldShowWillblockOverlay()
+        val s = focusedSlot()
+        willblockTitle.text = if (s?.manualAd == true) "MANUAL AD BREAK" else "COMMERCIAL BREAK"
+        willblockOverlay.visibility = if (show) View.VISIBLE else View.GONE
+        syncAudio()
+    }
+
+    private fun preloadWillblockOverlay() {
+        bg.execute {
+            try {
+                val url = api.assetUrl("/api/tv/assets/overlay")
+                val req = Request.Builder().url(url).get().build()
+                api.http.newCall(req).execute().use { res ->
+                    val bytes = res.body?.bytes()
+                    if (res.isSuccessful && bytes != null) {
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) {
+                            willblockOverlayLoaded = true
+                            ui.post { willblockImage.setImageBitmap(bmp) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep dark fallback overlay
+            }
+        }
+    }
+
+    private fun startAdMusic() {
+        if (musicPlayer == null) {
+            val dataSourceFactory = OkHttpDataSource.Factory(api.http)
+            musicPlayer = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .build().apply {
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    setMediaItem(MediaItem.fromUri(Uri.parse(api.assetUrl("/api/tv/assets/music"))))
+                    prepare()
+                }
+        }
+        musicPlayer?.play()
+    }
+
+    private fun pollWillblock() {
+        if (!prefs.willblockEnabled || willblockBusy) return
+        val s = focusedSlot() ?: return
+        if (!s.payload.isNba || s.manualAd || !s.player.isPlaying) return
+
+        val textureView = s.playerView.videoSurfaceView as? TextureView ?: return
+        val bmp: Bitmap = textureView.getBitmap(224, 224) ?: return
+        willblockBusy = true
+
+        bg.execute {
+            try {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 75, baos)
+                bmp.recycle()
+                val jpeg = baos.toByteArray()
+                s.lastJpeg = jpeg
+
+                val pred = api.classifyFrame(jpeg)
+                if (pred.ok) {
+                    s.lastLabel = pred.label
+                    if (pred.isAd) {
+                        s.consecutiveAds += 1
+                        if (s.consecutiveAds >= 2) {
+                            s.adBlocked = true
+                        }
+                    } else {
+                        s.consecutiveAds = 0
+                        s.adBlocked = false
+                    }
+                    ui.post { syncWillblockOverlay() }
+                }
+            } finally {
+                willblockBusy = false
+            }
+        }
+    }
+
+    private fun reportWrongRead() {
+        val s = focusedSlot() ?: return
+        val jpeg = s.lastJpeg
+        if (jpeg == null) {
+            showToast("No Willblock scan captured yet")
+            return
+        }
+        val label = s.lastLabel
+        bg.execute {
+            val (ok, msg) = api.reportMistake(jpeg, label, s.payload.title)
+            ui.post { showToast(if (ok) "Training mistake: $msg" else msg) }
+        }
+    }
+
+    private fun showToast(text: String) {
+        playerToast.text = text
+        playerToast.visibility = View.VISIBLE
+        ui.removeCallbacks(hideToastRunnable)
+        ui.postDelayed(hideToastRunnable, 3000L)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ui.removeCallbacks(monitorRunnable)
+        ui.removeCallbacks(hideControlsRunnable)
+        ui.removeCallbacks(hideToastRunnable)
+        musicPlayer?.release()
+        musicPlayer = null
+
+        val sessionIds = slots.flatMap { it.payload.candidates.mapNotNull { c -> c.proxySessionId.takeIf(String::isNotBlank) } }
+        for (slot in slots) {
+            slot.player.release()
+        }
+        slots.clear()
+
+        bg.execute {
+            for (sid in sessionIds) api.deleteProxySession(sid)
+        }
+        bg.shutdown()
+    }
+
+    companion object {
+        const val EXTRA_SLOTS = "extra_slots"
+    }
+}

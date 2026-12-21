@@ -115,3 +115,54 @@ test('custom themes normalize colors, persist cleanly, and expose color pickers 
     assert.ok(indexHtml.includes(`id="${id}"`), `Missing custom theme control id="${id}"`);
   }
 });
+
+test('tvServer settings default to disabled, persist cleanly, and match Server tab DOM IDs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'willstream-tvsrv-'));
+  try {
+    const store = new PresetStore(tmpDir);
+    const defaults = store.getSettings().tvServer;
+    assert.equal(defaults.enabled, false);
+    assert.equal(defaults.host, '0.0.0.0');
+    assert.equal(defaults.port, 17846);
+    assert.equal(defaults.allowWillblockClassify, true);
+    assert.equal(defaults.autoBroadcastClutch, true);
+
+    store.updateSettings({
+      tvServer: { enabled: true, port: 19000, token: 'abc123', allowWillblockClassify: false },
+    });
+    const reloaded = new PresetStore(tmpDir).getSettings().tvServer;
+    assert.equal(reloaded.enabled, true);
+    assert.equal(reloaded.port, 19000);
+    assert.equal(reloaded.token, 'abc123');
+    assert.equal(reloaded.allowWillblockClassify, false);
+    assert.equal(reloaded.autoBroadcastClutch, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const indexHtml = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  assert.ok(indexHtml.includes('data-section="server"'), 'Missing TV Server nav tab');
+  for (const id of [
+    'section-server',
+    'server-nav-pill',
+    'chk-tv-server-enabled',
+    'tv-server-status-text',
+    'tv-server-sse-count',
+    'tv-server-proxy-count',
+    'tv-server-urls-wrap',
+    'tv-server-urls-list',
+    'btn-refresh-tv-server',
+    'btn-copy-tv-url',
+    'tv-server-host',
+    'tv-server-port',
+    'tv-server-token',
+    'btn-generate-tv-token',
+    'btn-toggle-tv-token',
+    'chk-tv-willblock',
+    'chk-tv-clutch',
+    'btn-save-tv-server',
+    'tv-server-save-hint',
+  ]) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `Missing TV Server control id="${id}"`);
+  }
+});

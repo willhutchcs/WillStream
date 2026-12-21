@@ -135,6 +135,9 @@
           <button class="settings-nav-btn" data-section="vpn">
             VPN / Proxy <span class="nav-pill" id="vpn-nav-pill">Off</span>
           </button>
+          <button class="settings-nav-btn" data-section="server">
+            TV Server <span class="nav-pill" id="server-nav-pill">Off</span>
+          </button>
           <button class="settings-nav-btn" data-section="api">
             External JS API <span class="nav-pill" id="api-nav-pill">:17845</span>
           </button>
@@ -650,6 +653,103 @@
               <button class="secondary-btn" id="btn-reset-custom-theme" type="button">Reset Colors</button>
               <span class="hint" id="custom-theme-hint"></span>
             </div>
+          </div>
+        </div>
+
+        <!-- Section: Android TV Home Server -->
+        <div class="settings-section" id="section-server">
+          <h2>TV Server</h2>
+          <p class="section-desc">
+            Host WillStream's Android TV backend (HLS/DASH proxy, stream resolver, Clutch alerts, and Willblock) directly from this app. Turned <strong>off</strong> by default.
+          </p>
+
+          <div class="settings-card">
+            <h3>Server Status</h3>
+            <div class="settings-stack" style="margin-bottom: 12px;">
+              <label class="check">
+                <input type="checkbox" id="chk-tv-server-enabled" />
+                <span>Enable Android TV Home Server</span>
+              </label>
+            </div>
+            <p class="hint" id="tv-server-status-text" style="margin-bottom: 10px;">Stopped (disabled by default)</p>
+
+            <div class="form-grid" id="tv-server-metrics" style="margin-bottom: 12px;">
+              <div class="field">
+                <label>Connected TVs (SSE)</label>
+                <div class="hint" id="tv-server-sse-count" style="font-size: 14px; font-weight: 600;">0</div>
+              </div>
+              <div class="field">
+                <label>Active Proxy Sessions</label>
+                <div class="hint" id="tv-server-proxy-count" style="font-size: 14px; font-weight: 600;">0</div>
+              </div>
+            </div>
+
+            <div id="tv-server-urls-wrap" class="hidden" style="margin-bottom: 12px;">
+              <label style="display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px;">Connect Android TV App To:</label>
+              <div id="tv-server-urls-list" class="settings-stack" style="gap: 6px;"></div>
+            </div>
+
+            <div class="drawer-actions">
+              <button class="secondary-btn" id="btn-refresh-tv-server" type="button">Refresh Status</button>
+              <button class="secondary-btn" id="btn-copy-tv-url" type="button">Copy Primary URL</button>
+              <span class="hint" id="tv-server-copy-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Network &amp; Security</h3>
+            <div class="form-grid">
+              <div class="field">
+                <label for="tv-server-host">Bind Address</label>
+                <select id="tv-server-host">
+                  <option value="0.0.0.0">LAN / All Interfaces (0.0.0.0)</option>
+                  <option value="127.0.0.1">Localhost Only (127.0.0.1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tv-server-port">Port (1024–65535)</label>
+                <input id="tv-server-port" type="text" spellcheck="false" placeholder="17846" />
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="tv-server-token">Optional Bearer Token</label>
+                <div style="display: flex; gap: 8px;">
+                  <input id="tv-server-token" type="password" spellcheck="false" placeholder="Leave blank for open LAN access" style="flex: 1;" />
+                  <button class="secondary-btn" id="btn-generate-tv-token" type="button">Generate</button>
+                  <button class="secondary-btn" id="btn-toggle-tv-token" type="button">Show</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>TV Features</h3>
+            <div class="settings-stack" style="margin-bottom: 14px;">
+              <label class="check">
+                <input type="checkbox" id="chk-tv-willblock" checked />
+                <span>Allow remote Willblock commercial detection (<code>POST /api/tv/willblock/classify</code>)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-tv-clutch" checked />
+                <span>Broadcast live Clutch &amp; Overtime alerts to connected TVs (SSE)</span>
+              </label>
+            </div>
+            <div class="drawer-actions">
+              <button class="primary-btn" id="btn-save-tv-server" type="button">Save &amp; Apply</button>
+              <span class="hint" id="tv-server-save-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Android TV Endpoints</h3>
+            <ul class="api-endpoints-list">
+              <li><code>GET /api/tv/health</code> — Server status, capabilities &amp; LAN URLs</li>
+              <li><code>GET /api/tv/scoreboard?league=nba|nfl</code> — Live scoreboard</li>
+              <li><code>POST /api/tv/resolve</code> — Scrape, probe &amp; return proxied HLS/DASH URLs</li>
+              <li><code>GET /api/tv/proxy?sid=…&amp;url=…</code> — Header-spoofing stream proxy</li>
+              <li><code>POST /api/tv/willblock/classify</code> — Server-side ResNet18 ad detection</li>
+              <li><code>POST /api/tv/willblock/mistake</code> — Save wrong-read frames for retraining</li>
+              <li><code>GET /api/tv/events</code> — Live Clutch &amp; Overtime SSE stream</li>
+            </ul>
           </div>
         </div>
 

@@ -24,8 +24,18 @@ const DEFAULT_PROXY_SETTINGS = {
 
 const DEFAULT_API_SETTINGS = {
   enabled: true,
+  host: '127.0.0.1',
   port: 17845,
   token: '',
+};
+
+const DEFAULT_TV_SERVER_SETTINGS = {
+  enabled: false,
+  host: '0.0.0.0',
+  port: 17846,
+  token: '',
+  allowWillblockClassify: true,
+  autoBroadcastClutch: true,
 };
 
 const DEFAULT_CUSTOM_THEME_COLORS = {
@@ -111,6 +121,7 @@ const DEFAULT_SETTINGS = {
   windowBounds: { width: 1120, height: 680 },
   proxy: { ...DEFAULT_PROXY_SETTINGS },
   api: { ...DEFAULT_API_SETTINGS },
+  tvServer: { ...DEFAULT_TV_SERVER_SETTINGS },
 };
 
 function normalizeChatOverlayOpacity(value, fallback = 0.7) {
@@ -154,6 +165,7 @@ class PresetStore {
             ),
             proxy: { ...DEFAULT_PROXY_SETTINGS, ...(loadedSettings.proxy || {}) },
             api: { ...DEFAULT_API_SETTINGS, ...(loadedSettings.api || {}) },
+            tvServer: { ...DEFAULT_TV_SERVER_SETTINGS, ...(loadedSettings.tvServer || {}) },
           },
           presets: Array.isArray(parsed.presets) ? parsed.presets : [],
           sources: Array.isArray(parsed.sources) ? parsed.sources : [],
@@ -194,6 +206,7 @@ class PresetStore {
       ),
       proxy: { ...DEFAULT_PROXY_SETTINGS, ...(this.state.settings.proxy || {}) },
       api: { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}) },
+      tvServer: { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}) },
     };
   }
 
@@ -227,12 +240,16 @@ class PresetStore {
     const nextApi = safePatch.api
       ? { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}), ...safePatch.api }
       : { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}) };
+    const nextTvServer = safePatch.tvServer
+      ? { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}), ...safePatch.tvServer }
+      : { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}) };
 
     this.state.settings = {
       ...this.state.settings,
       ...safePatch,
       proxy: nextProxy,
       api: nextApi,
+      tvServer: nextTvServer,
     };
     this._save();
     return this.getSettings();

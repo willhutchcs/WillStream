@@ -75,6 +75,12 @@ WillStream works out of the box with both the air-mouse/D-pad side and QWERTY ba
 - **`PG+` / `PG-` (`PageUp` / `PageDown`)**: Switches focused stream pane in Multistream, toggles Chat/Manual Ad Break in single-stream, or scrolls faster on the scoreboard.
 - **`Stop`**: Stops active stream(s) back to Home.
 
+## Android TV Home Server
+
+The native Android TV app connects to a Home Server hosted by WillStream. In the desktop app, open **Settings → TV Server** to configure its bind address, port, optional Bearer token, and TV features, then enable it with **Enable Android TV Home Server**. The server is off by default. The same backend can run without the desktop window using `npm run start:tv` (Electron mode) or `npm run start:tv:node` (static, pure-Node mode).
+
+The Android TV project is in `android-tv/`; build the debug APK with `gradle assembleDebug` from that directory. The resulting APK is at `android-tv/app/build/outputs/apk/debug/app-debug.apk`.
+
 ## Local HTTP API (`http://127.0.0.1:17845`)
 
 WillStream exposes a configurable local HTTP+JSON API (`Settings → External JS API`) with `/api/health`, `/api/status`, `/api/find`, `/api/watch`, `/api/stop`, `/api/sources`, and `/api/window`.

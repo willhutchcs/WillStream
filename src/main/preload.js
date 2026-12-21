@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('willstream', {
 
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   updateApiSettings: (apiPatch) => ipcRenderer.invoke('api:update', apiPatch),
+  updateTvServerSettings: (tvPatch) => ipcRenderer.invoke('tv-server:update', tvPatch),
+  getTvServerStatus: () => ipcRenderer.invoke('tv-server:get-status'),
   updateProxy: (proxyPatch) => ipcRenderer.invoke('proxy:update', proxyPatch),
   checkProxyIp: () => ipcRenderer.invoke('proxy:check-ip'),
   savePreset: (preset) => ipcRenderer.invoke('presets:save', preset),

@@ -43,6 +43,8 @@ const {
 } = require('../core/iframeExtractor');
 const { LocalEmbedServer } = require('./embedServer');
 const { LocalApiServer } = require('./apiServer');
+const { HlsProxyManager, getLanUrls } = require('../core/hlsProxy');
+const { createTvHandlers } = require('./tvServer');
 const { BufferingTracker, StreamFallbackQueue } = require('../core/streamQueue');
 const { computeStreamLayoutBounds } = require('../core/streamLayout');
 const { getScoreboard } = require('../core/scoreboardClient');
@@ -80,6 +82,7 @@ const STREAM_PARTITION = 'persist:willstream-player';
 const MAX_BLOCKED_LOG = 100;
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const IS_WILLBLOCK_TEST = process.argv.includes('--willblock-test');
+const IS_TV_SERVER = process.argv.includes('--tv-server');
 
 const MAX_STREAM_SLOTS = 4;
 const CLUTCH_POLL_INTERVAL_MS = 30_000;
@@ -127,6 +130,21 @@ let filterListStore = null;
 let adBlocker = null;
 let embedServer = null;
 let apiServer = null;
+let tvServerInstance = null;
+let hlsProxyManager = null;
+let tvServerRuntimeStatus = {
+  running: false,
+  host: '0.0.0.0',
+  port: 17846,
+  lanUrls: [],
+  authRequired: false,
+  activeProxySessions: 0,
+  sseClients: 0,
+  hasWillblock: false,
+  hasBrowserExtractor: true,
+  hasThumbnailer: true,
+  error: '',
+};
 let apiRuntimeStatus = { running: false, port: 0, error: '' };
 let activeProxyAuth = null;
 const proxyAuthAttempts = new Map();
@@ -997,6 +1015,21 @@ function evaluateClutchAlertsFromCache() {
   lastClutchSignature = sig;
   currentClutchAlert = nextAlert || null;
   sendToUI('clutch:alert', nextAlert);
+  const clutchPayload = {
+    alert: nextAlert || null,
+    alerts: latestClutchCandidates
+      .filter((item) => item?.game && item.game.status === 'live')
+      .filter((item) => Number(item.game.period || 0) >= 4)
+      .slice(0, 8),
+    updatedAt: new Date().toISOString(),
+  };
+  if (apiServer) {
+    apiServer.broadcastEvent('clutch', clutchPayload);
+  }
+  const tvCfg = presetStore ? presetStore.getSettings().tvServer : null;
+  if (tvServerInstance && (!tvCfg || tvCfg.autoBroadcastClutch !== false)) {
+    tvServerInstance.broadcastEvent('clutch', clutchPayload);
+  }
   updateStreamBounds();
 }
 
@@ -3009,7 +3042,13 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
           timeoutMs: 5000,
         });
         if (measured.ok && (!bestMeasured || measured.bitrateBps > bestMeasured.bitrateBps)) {
-          bestMeasured = measured;
+          bestMeasured = {
+            ...measured,
+            manifestHeaders: {
+              referer: hdr.referer || embedUrl,
+              origin: hdr.origin || new URL(embedUrl).origin,
+            },
+          };
         }
       }
 
@@ -3606,6 +3645,7 @@ function registerIpc() {
     loadedDomains: getLoadedDomainsSnapshot(),
     filterListStatus: filterListStore.getStatus(),
     apiStatus: apiRuntimeStatus,
+    tvServerStatus: getTvServerStatusSnapshot(),
     platform: process.platform,
     loadingIcons: listLoadingIcons(),
     menuMusicUrl: menuMusicPath ? pathToFileURL(menuMusicPath).href : '',
@@ -4098,6 +4138,176 @@ function registerIpc() {
       return { ok: false, error: err.message || String(err), apiStatus: apiRuntimeStatus };
     }
   });
+
+  ipcMain.handle('tv-server:get-status', () => getTvServerStatusSnapshot());
+
+  ipcMain.handle('tv-server:update', async (_event, tvPatch) => {
+    try {
+      const current = presetStore.getSettings().tvServer || {};
+      const next = { ...current, ...(tvPatch || {}) };
+      const portNum = Number.parseInt(next.port, 10);
+      if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
+        return {
+          ok: false,
+          error: 'TV Server port must be between 1024 and 65535.',
+          tvServerStatus: getTvServerStatusSnapshot(),
+        };
+      }
+      next.port = portNum;
+      next.enabled = Boolean(next.enabled);
+      next.host = String(next.host || '0.0.0.0').trim() === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+      next.token = String(next.token || '').trim();
+      next.allowWillblockClassify = next.allowWillblockClassify !== false;
+      next.autoBroadcastClutch = next.autoBroadcastClutch !== false;
+
+      const updated = presetStore.updateSettings({ tvServer: next });
+      await syncTvServer(updated.tvServer);
+      return { ok: true, settings: updated, tvServerStatus: getTvServerStatusSnapshot() };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err), tvServerStatus: getTvServerStatusSnapshot() };
+    }
+  });
+}
+
+function getTvServerStatusSnapshot() {
+  const running = Boolean(tvServerInstance && tvServerInstance.server);
+  const host = running ? tvServerInstance.host : (tvServerRuntimeStatus.host || '0.0.0.0');
+  const port = running ? tvServerInstance.port : (tvServerRuntimeStatus.port || 0);
+  const lanUrls = running
+    ? (host === '0.0.0.0' ? getLanUrls(port) : [`http://127.0.0.1:${port}`])
+    : [];
+  return {
+    running,
+    host,
+    port,
+    lanUrls,
+    authRequired: running ? Boolean(tvServerInstance.token) : false,
+    activeProxySessions: hlsProxyManager ? hlsProxyManager.getActiveCount() : 0,
+    sseClients: running ? tvServerInstance.sseClients.size : 0,
+    hasWillblock: Boolean(willblockAssets.modelPath),
+    hasBrowserExtractor: true,
+    hasThumbnailer: true,
+    error: tvServerRuntimeStatus.error || '',
+  };
+}
+
+function ensureHlsProxyManager() {
+  if (!hlsProxyManager) {
+    hlsProxyManager = new HlsProxyManager({
+      adBlocker,
+      fetchImpl: (u, init) => session.fromPartition(STREAM_PARTITION).fetch(u, init),
+    });
+  } else {
+    hlsProxyManager.setAdBlocker(adBlocker);
+  }
+  return hlsProxyManager;
+}
+
+function buildTvServerHandlers(getAllowWillblock = () => true) {
+  const baseHandlers = createTvHandlers({
+    appRoot: APP_ROOT,
+    userDataDir: app.getPath('userData'),
+    proxyManager: ensureHlsProxyManager(),
+    adBlocker,
+    willblockClassifier,
+    nativeImage,
+    findAndProbe: handleFinderSearchAndProbe,
+    mode: IS_TV_SERVER ? 'electron-tv-server' : 'electron-desktop-server',
+    getWillblockThreshold: () => {
+      const s = presetStore ? presetStore.getSettings() : {};
+      return typeof s.willblockConfidenceThreshold === 'number' ? s.willblockConfidenceThreshold : 0.6;
+    },
+    listSources: () => sourceFileStore.listSources(),
+    saveSource: (body) => {
+      const saved = sourceFileStore.saveSource(body || {});
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { ok: true, saved, sources };
+    },
+    deleteSource: (id) => {
+      const deleted = sourceFileStore.deleteSource(id);
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { deleted, sources };
+    },
+  });
+
+  return {
+    ...baseHandlers,
+    tvWillblockClassify: async (payload) => {
+      if (!getAllowWillblock()) {
+        return { ok: false, error: 'Remote Willblock classification is disabled in TV Server settings.' };
+      }
+      return baseHandlers.tvWillblockClassify(payload);
+    },
+  };
+}
+
+async function syncTvServer(tvSettings) {
+  if (tvServerInstance) {
+    await tvServerInstance.stop();
+    tvServerInstance = null;
+  }
+
+  const shouldRun = Boolean(IS_TV_SERVER || (tvSettings && tvSettings.enabled));
+  if (!shouldRun) {
+    tvServerRuntimeStatus = {
+      ...tvServerRuntimeStatus,
+      running: false,
+      host: tvSettings?.host || '0.0.0.0',
+      port: Number(tvSettings?.port) || 17846,
+      lanUrls: [],
+      authRequired: Boolean(tvSettings?.token),
+      error: '',
+    };
+    return getTvServerStatusSnapshot();
+  }
+
+  const targetHost = IS_TV_SERVER
+    ? (process.env.WILLSTREAM_HOST || '0.0.0.0')
+    : (String(tvSettings?.host || '0.0.0.0').trim() === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0');
+  const targetPort = IS_SMOKE_TEST
+    ? 0
+    : Number(IS_TV_SERVER ? (process.env.WILLSTREAM_PORT || tvSettings?.port || 17846) : (tvSettings?.port || 17846));
+  const targetToken = String(
+    IS_TV_SERVER ? (process.env.WILLSTREAM_TOKEN ?? tvSettings?.token ?? '') : (tvSettings?.token ?? '')
+  ).trim();
+
+  const handlers = buildTvServerHandlers(() => {
+    const s = presetStore ? presetStore.getSettings() : {};
+    return s.tvServer?.allowWillblockClassify !== false;
+  });
+
+  tvServerInstance = new LocalApiServer({
+    host: targetHost,
+    port: targetPort,
+    token: targetToken,
+    handlers,
+  });
+
+  try {
+    const boundPort = await tvServerInstance.start(targetPort, targetHost);
+    tvServerRuntimeStatus = {
+      ...tvServerRuntimeStatus,
+      running: true,
+      host: targetHost,
+      port: boundPort,
+      authRequired: Boolean(targetToken),
+      error: '',
+    };
+  } catch (err) {
+    tvServerInstance = null;
+    tvServerRuntimeStatus = {
+      ...tvServerRuntimeStatus,
+      running: false,
+      host: targetHost,
+      port: targetPort,
+      error: err.code === 'EADDRINUSE'
+        ? `Port ${targetPort} is already in use.`
+        : (err.message || String(err)),
+    };
+  }
+  return getTvServerStatusSnapshot();
 }
 
 async function syncApiServer(apiSettings) {
@@ -4105,25 +4315,77 @@ async function syncApiServer(apiSettings) {
     await apiServer.stop();
     apiServer = null;
   }
-  if (!apiSettings || apiSettings.enabled === false) {
+  if (!IS_TV_SERVER && (!apiSettings || apiSettings.enabled === false)) {
     apiRuntimeStatus = { running: false, port: 0, error: '' };
     return apiRuntimeStatus;
   }
 
-  const targetPort = IS_SMOKE_TEST ? 0 : Number(apiSettings.port) || 17845;
+  if (!hlsProxyManager) {
+    hlsProxyManager = new HlsProxyManager({
+      adBlocker,
+      fetchImpl: (u, init) => session.fromPartition(STREAM_PARTITION).fetch(u, init),
+    });
+  } else {
+    hlsProxyManager.setAdBlocker(adBlocker);
+  }
+
+  const targetHost = IS_TV_SERVER
+    ? (process.env.WILLSTREAM_HOST || '0.0.0.0')
+    : (String(apiSettings?.host || '127.0.0.1').trim() || '127.0.0.1');
+  const targetPort = IS_SMOKE_TEST
+    ? 0
+    : Number(process.env.WILLSTREAM_PORT || apiSettings?.port) || 17845;
+  const targetToken = String(process.env.WILLSTREAM_TOKEN ?? apiSettings?.token ?? '').trim();
+
+  const tvHandlers = createTvHandlers({
+    appRoot: APP_ROOT,
+    userDataDir: app.getPath('userData'),
+    proxyManager: hlsProxyManager,
+    adBlocker,
+    willblockClassifier,
+    nativeImage,
+    findAndProbe: handleFinderSearchAndProbe,
+    mode: IS_TV_SERVER ? 'electron-tv-server' : 'electron-desktop',
+    getWillblockThreshold: () => {
+      const s = presetStore ? presetStore.getSettings() : {};
+      return typeof s.willblockConfidenceThreshold === 'number' ? s.willblockConfidenceThreshold : 0.6;
+    },
+    listSources: () => sourceFileStore.listSources(),
+    saveSource: (body) => {
+      const saved = sourceFileStore.saveSource(body || {});
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { ok: true, saved, sources };
+    },
+    deleteSource: (id) => {
+      const deleted = sourceFileStore.deleteSource(id);
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { deleted, sources };
+    },
+  });
+
   apiServer = new LocalApiServer({
+    host: targetHost,
     port: targetPort,
-    token: apiSettings.token || '',
+    token: targetToken,
     handlers: {
+      ...tvHandlers,
       getStatus: () => ({
         stream: getStreamSnapshot(),
         windowState: getWindowStateSnapshot(),
         sources: sourceFileStore.listSources(),
         presets: presetStore.listPresets(),
+        tv: {
+          activeProxySessions: hlsProxyManager ? hlsProxyManager.getActiveCount() : 0,
+          sseClients: apiServer ? apiServer.sseClients.size : 0,
+          host: targetHost,
+          lanUrls: getLanUrls(targetPort),
+        },
       }),
       findByKeywords: async (body) => {
         const res = await handleFinderSearchAndProbe(body || {});
-        if (res.ok && res.best && body.autoPlay !== false && !body.returnOnly) {
+        if (res.ok && res.best && body.autoPlay !== false && !body.returnOnly && !IS_TV_SERVER) {
           await loadStreamIntoView({
             input: res.best.embedUrl,
             referer: res.best.referer,
@@ -4198,11 +4460,11 @@ async function syncApiServer(apiSettings) {
   });
 
   try {
-    const boundPort = await apiServer.start(targetPort);
-    apiRuntimeStatus = { running: true, port: boundPort, error: '' };
+    const boundPort = await apiServer.start(targetPort, targetHost);
+    apiRuntimeStatus = { running: true, port: boundPort, host: targetHost, error: '' };
   } catch (err) {
     apiServer = null;
-    apiRuntimeStatus = { running: false, port: 0, error: err.message || String(err) };
+    apiRuntimeStatus = { running: false, port: 0, host: targetHost, error: err.message || String(err) };
   }
   return apiRuntimeStatus;
 }
@@ -4286,7 +4548,22 @@ app.whenReady().then(async () => {
   setupStreamSession();
   await applyProxyToSession(session.fromPartition(STREAM_PARTITION), settings.proxy, false).catch(() => {});
   await syncApiServer(settings.api);
+  await syncTvServer(settings.tvServer);
   registerIpc();
+
+  if (IS_TV_SERVER) {
+    const status = getTvServerStatusSnapshot();
+    console.log(`WillStream TV Server (Electron mode) listening on http://${status.host}:${status.port}`);
+    for (const u of status.lanUrls) {
+      console.log(`  LAN URL: ${u}`);
+    }
+    if (!status.running) {
+      console.error(`Failed to start TV API server: ${status.error}`);
+    }
+    startClutchMonitor();
+    return;
+  }
+
   createWindow();
 
   if (IS_SMOKE_TEST || IS_WILLBLOCK_TEST) {
@@ -4435,6 +4712,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (IS_TV_SERVER) {
+    // Headless TV server mode has no persistent mainWindow; keep alive when temporary probe/scraper windows close.
+    return;
+  }
   stopBufferMonitor();
   stopWillblockMonitor();
   stopChatMonitor();
@@ -4449,7 +4730,26 @@ app.on('window-all-closed', () => {
   if (apiServer) {
     apiServer.stop();
   }
+  if (tvServerInstance) {
+    tvServerInstance.stop();
+    tvServerInstance = null;
+  }
   if (process.platform !== 'darwin') {
     app.quit();
+  }
+});
+
+app.on('before-quit', () => {
+  if (!IS_TV_SERVER) return;
+  stopClutchMonitor();
+  if (sourcesWatcher) {
+    sourcesWatcher.close();
+    sourcesWatcher = null;
+  }
+  if (embedServer) embedServer.stop();
+  if (apiServer) apiServer.stop();
+  if (tvServerInstance) {
+    tvServerInstance.stop();
+    tvServerInstance = null;
   }
 });

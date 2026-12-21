@@ -47,6 +47,7 @@
     accent: document.getElementById('theme-hex-accent'),
   };
   const vpnNavPill = document.getElementById('vpn-nav-pill');
+  const serverNavPill = document.getElementById('server-nav-pill');
   const apiNavPill = document.getElementById('api-nav-pill');
   const logCountEl = document.getElementById('log-count');
   const blockedLogEl = document.getElementById('blocked-log');
@@ -122,6 +123,25 @@
   const btnReloadSources = document.getElementById('btn-reload-sources');
   const sourceCountEl = document.getElementById('source-count');
   const sourceListEl = document.getElementById('source-list');
+  const chkTvServerEnabled = document.getElementById('chk-tv-server-enabled');
+  const tvServerHostEl = document.getElementById('tv-server-host');
+  const tvServerPortEl = document.getElementById('tv-server-port');
+  const tvServerTokenEl = document.getElementById('tv-server-token');
+  const chkTvWillblock = document.getElementById('chk-tv-willblock');
+  const chkTvClutch = document.getElementById('chk-tv-clutch');
+  const btnSaveTvServer = document.getElementById('btn-save-tv-server');
+  const btnRefreshTvServer = document.getElementById('btn-refresh-tv-server');
+  const btnCopyTvUrl = document.getElementById('btn-copy-tv-url');
+  const btnGenerateTvToken = document.getElementById('btn-generate-tv-token');
+  const btnToggleTvToken = document.getElementById('btn-toggle-tv-token');
+  const tvServerStatusTextEl = document.getElementById('tv-server-status-text');
+  const tvServerSseCountEl = document.getElementById('tv-server-sse-count');
+  const tvServerProxyCountEl = document.getElementById('tv-server-proxy-count');
+  const tvServerUrlsWrapEl = document.getElementById('tv-server-urls-wrap');
+  const tvServerUrlsListEl = document.getElementById('tv-server-urls-list');
+  const tvServerCopyHintEl = document.getElementById('tv-server-copy-hint');
+  const tvServerSaveHintEl = document.getElementById('tv-server-save-hint');
+
   const apiEndpointLabelEl = document.getElementById('api-endpoint-label');
   const chkApiEnabled = document.getElementById('chk-api-enabled');
   const apiPortEl = document.getElementById('api-port');
@@ -189,6 +209,7 @@
     loadedDomains: [],
     filterListStatus: null,
     apiStatus: { running: false, port: 17845, error: '' },
+    tvServerStatus: { running: false, host: '0.0.0.0', port: 17846, lanUrls: [], sseClients: 0, activeProxySessions: 0, hasWillblock: false, error: '' },
     lastProbeResults: [],
     loadingIcons: [],
   };
@@ -431,9 +452,48 @@
   const chromeObserver = new ResizeObserver(() => syncChromeHeight());
   chromeObserver.observe(chromeEl);
 
+  let tvServerPollTimer = null;
+
+  function stopTvServerPolling() {
+    if (tvServerPollTimer) {
+      clearInterval(tvServerPollTimer);
+      tvServerPollTimer = null;
+    }
+  }
+
+  function startTvServerPolling() {
+    stopTvServerPolling();
+    tvServerPollTimer = setInterval(async () => {
+      if (settingsScreen.classList.contains('hidden')) {
+        stopTvServerPolling();
+        return;
+      }
+      const activeSection = document.querySelector('.settings-section.active');
+      if (!activeSection || activeSection.id !== 'section-server') {
+        stopTvServerPolling();
+        return;
+      }
+      if (typeof api.getTvServerStatus === 'function') {
+        state.tvServerStatus = await api.getTvServerStatus();
+        renderTvServerStatus();
+      }
+    }, 3000);
+  }
+
   function switchSettingsSection(sectionName) {
     for (const btn of settingsNavBtns) {
       btn.classList.toggle('active', btn.dataset.section === sectionName);
+    }
+    if (sectionName === 'server') {
+      if (typeof api.getTvServerStatus === 'function') {
+        api.getTvServerStatus().then((st) => {
+          state.tvServerStatus = st;
+          renderTvServerStatus();
+        }).catch(() => {});
+      }
+      startTvServerPolling();
+    } else {
+      stopTvServerPolling();
     }
     for (const sec of settingsSections) {
       sec.classList.toggle('active', sec.id === `section-${sectionName}`);
@@ -1041,6 +1101,75 @@
     } else {
       apiEndpointLabelEl.textContent = 'Disabled';
       apiNavPill.textContent = 'Off';
+    }
+
+    const tvCfg = s.tvServer || {};
+    if (chkTvServerEnabled) chkTvServerEnabled.checked = Boolean(tvCfg.enabled);
+    if (tvServerHostEl) tvServerHostEl.value = tvCfg.host === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+    if (tvServerPortEl) tvServerPortEl.value = String(tvCfg.port || 17846);
+    if (tvServerTokenEl) tvServerTokenEl.value = tvCfg.token || '';
+    if (chkTvWillblock) chkTvWillblock.checked = tvCfg.allowWillblockClassify !== false;
+    if (chkTvClutch) chkTvClutch.checked = tvCfg.autoBroadcastClutch !== false;
+    renderTvServerStatus();
+  }
+
+  function renderTvServerStatus() {
+    const tv = state.tvServerStatus || {};
+    if (serverNavPill) {
+      if (tv.running) {
+        serverNavPill.textContent = `:${tv.port}`;
+        serverNavPill.classList.add('vpn-active');
+      } else if (tv.error) {
+        serverNavPill.textContent = 'Err';
+        serverNavPill.classList.remove('vpn-active');
+      } else {
+        serverNavPill.textContent = 'Off';
+        serverNavPill.classList.remove('vpn-active');
+      }
+    }
+    if (tvServerSseCountEl) tvServerSseCountEl.textContent = String(tv.sseClients || 0);
+    if (tvServerProxyCountEl) tvServerProxyCountEl.textContent = String(tv.activeProxySessions || 0);
+    if (tvServerStatusTextEl) {
+      if (tv.running) {
+        const wb = tv.hasWillblock ? 'Willblock AI Ready' : 'Willblock N/A';
+        const auth = tv.authRequired ? 'Token Auth ON' : 'Open LAN';
+        tvServerStatusTextEl.textContent = `Running on http://${tv.host}:${tv.port}  •  ${wb}  •  ${auth}`;
+      } else if (tv.error) {
+        tvServerStatusTextEl.textContent = `Error: ${tv.error}`;
+      } else {
+        tvServerStatusTextEl.textContent = 'Stopped (disabled by default)';
+      }
+    }
+    if (tvServerUrlsWrapEl && tvServerUrlsListEl) {
+      const urls = Array.isArray(tv.lanUrls) ? tv.lanUrls : [];
+      tvServerUrlsListEl.innerHTML = '';
+      if (tv.running && urls.length > 0) {
+        tvServerUrlsWrapEl.classList.remove('hidden');
+        for (const u of urls) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+          const code = document.createElement('code');
+          code.textContent = u;
+          code.style.cssText = 'flex:1;padding:6px 10px;border-radius:6px;background:var(--surface-2);';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'secondary-btn';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(u);
+              if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = `Copied ${u}`;
+            } catch {
+              if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = u;
+            }
+          });
+          row.appendChild(code);
+          row.appendChild(copyBtn);
+          tvServerUrlsListEl.appendChild(row);
+        }
+      } else {
+        tvServerUrlsWrapEl.classList.add('hidden');
+      }
     }
   }
 
@@ -2092,6 +2221,87 @@
       apiStatusHint.textContent = `POST http://127.0.0.1:${port}/api/find`;
     }
   });
+
+  async function applyTvServerSettings() {
+    if (!tvServerSaveHintEl) return;
+    tvServerSaveHintEl.textContent = 'Applying…';
+    const res = await api.updateTvServerSettings({
+      enabled: Boolean(chkTvServerEnabled?.checked),
+      host: tvServerHostEl?.value || '0.0.0.0',
+      port: tvServerPortEl?.value.trim() || '17846',
+      token: tvServerTokenEl?.value.trim() || '',
+      allowWillblockClassify: Boolean(chkTvWillblock?.checked),
+      autoBroadcastClutch: Boolean(chkTvClutch?.checked),
+    });
+    if (!res.ok) {
+      tvServerSaveHintEl.textContent = res.error || 'Failed to update TV Server.';
+      if (res.tvServerStatus) {
+        state.tvServerStatus = res.tvServerStatus;
+        renderTvServerStatus();
+      }
+      return;
+    }
+    state.settings = res.settings;
+    state.tvServerStatus = res.tvServerStatus;
+    renderSettings();
+    if (res.tvServerStatus?.running) {
+      tvServerSaveHintEl.textContent = `Running on http://${res.tvServerStatus.host}:${res.tvServerStatus.port}`;
+    } else if (res.tvServerStatus?.error) {
+      tvServerSaveHintEl.textContent = `Error: ${res.tvServerStatus.error}`;
+    } else {
+      tvServerSaveHintEl.textContent = 'TV Server stopped';
+    }
+  }
+
+  if (btnSaveTvServer) {
+    btnSaveTvServer.addEventListener('click', applyTvServerSettings);
+  }
+  if (chkTvServerEnabled) {
+    chkTvServerEnabled.addEventListener('change', applyTvServerSettings);
+  }
+  if (btnRefreshTvServer) {
+    btnRefreshTvServer.addEventListener('click', async () => {
+      state.tvServerStatus = await api.getTvServerStatus();
+      renderTvServerStatus();
+      if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = 'Status refreshed';
+    });
+  }
+  if (btnCopyTvUrl) {
+    btnCopyTvUrl.addEventListener('click', async () => {
+      const urls = state.tvServerStatus?.lanUrls || [];
+      const primary = urls.find((u) => u.includes('192.168.') || u.includes('10.')) || urls[0];
+      if (!primary) {
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = 'Start the TV Server first';
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(primary);
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = `Copied ${primary}`;
+      } catch {
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = primary;
+      }
+    });
+  }
+  if (btnGenerateTvToken) {
+    btnGenerateTvToken.addEventListener('click', () => {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (tvServerTokenEl) {
+        tvServerTokenEl.value = token;
+        tvServerTokenEl.type = 'text';
+      }
+      if (btnToggleTvToken) btnToggleTvToken.textContent = 'Hide';
+      if (tvServerSaveHintEl) tvServerSaveHintEl.textContent = 'Generated token — click Save & Apply';
+    });
+  }
+  if (btnToggleTvToken && tvServerTokenEl) {
+    btnToggleTvToken.addEventListener('click', () => {
+      const isHidden = tvServerTokenEl.type === 'password';
+      tvServerTokenEl.type = isHidden ? 'text' : 'password';
+      btnToggleTvToken.textContent = isHidden ? 'Hide' : 'Show';
+    });
+  }
 
   function setVpnStatus(text, variant = '') {
     vpnStatusText.textContent = text;

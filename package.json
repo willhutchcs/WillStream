@@ -5,6 +5,8 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
+    "start:tv": "electron . --tv-server",
+    "start:tv:node": "node src/main/tvServer.js",
     "test": "node --test tests/*.test.js",
     "build:win": "electron-builder --win",
     "build:linux": "electron-builder --linux"

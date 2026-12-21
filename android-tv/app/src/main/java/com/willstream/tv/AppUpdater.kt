@@ -53,7 +53,7 @@ object GitHubAppUpdater {
             val versionName = tagName.removePrefix("v").removePrefix("V")
                 .substringBefore('+').substringBefore('-')
             val latestParts = parseVersion(tagName)
-                ?: throw IOException("Release tag must use vMAJOR.MINOR.PATCH, for example v1.1.1.")
+                ?: throw IOException("Release tag must use vMAJOR.MINOR.PATCH, for example v1.1.3.")
             val currentParts = parseVersion(currentVersion)
                 ?: throw IOException("Installed app version is not a valid MAJOR.MINOR.PATCH version.")
 
@@ -68,7 +68,7 @@ object GitHubAppUpdater {
                 for (index in 0 until assets.length()) {
                     val asset = assets.optJSONObject(index) ?: continue
                     if (asset.optString("name") == expectedAssetName) {
-                        downloadUrl = asset.optString("browser_download_url")
+                        downloadUrl = asset.optString("url")
                         sizeBytes = asset.optLong("size", 0L)
                         break
                     }
@@ -78,9 +78,8 @@ object GitHubAppUpdater {
             if (downloadUrl.isNullOrBlank()) {
                 return UpdateCheckResult.MissingBuildAsset(versionName, expectedAssetName)
             }
-            val parsedUrl = URI(downloadUrl)
-            if (parsedUrl.scheme != "https" || parsedUrl.host != "github.com") {
-                throw IOException("GitHub returned an unexpected APK download URL.")
+            if (!isReleaseAssetApiUrl(downloadUrl)) {
+                throw IOException("GitHub returned an unexpected APK API URL.")
             }
             if (sizeBytes > MAX_APK_BYTES) throw IOException("The APK release asset is too large to download.")
 
@@ -91,9 +90,8 @@ object GitHubAppUpdater {
     }
 
     fun download(update: TvAppUpdate, cacheDir: File, accessToken: String, onProgress: (Int) -> Unit): File {
-        val parsedUrl = URI(update.downloadUrl)
-        if (parsedUrl.scheme != "https" || parsedUrl.host != "github.com") {
-            throw IOException("Refusing to download an APK from a non-GitHub URL.")
+        if (!isReleaseAssetApiUrl(update.downloadUrl)) {
+            throw IOException("Refusing to download an APK from an unexpected GitHub API URL.")
         }
 
         val request = Request.Builder()
@@ -152,6 +150,22 @@ object GitHubAppUpdater {
             partialFile.delete()
             throw error
         }
+    }
+
+    private fun isReleaseAssetApiUrl(rawUrl: String): Boolean {
+        val uri = try {
+            URI(rawUrl)
+        } catch (_: Exception) {
+            return false
+        }
+        val assetPrefix = "/repos/${BuildConfig.UPDATE_REPOSITORY_OWNER}/${BuildConfig.UPDATE_REPOSITORY_NAME}/releases/assets/"
+        val assetId = uri.path.removePrefix(assetPrefix)
+        return uri.scheme == "https" &&
+            uri.host == "api.github.com" &&
+            uri.path.startsWith(assetPrefix) &&
+            assetId.matches(Regex("\\d+")) &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null
     }
 
     private fun parseVersion(raw: String): List<Int>? {

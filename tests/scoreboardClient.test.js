@@ -13,7 +13,8 @@ const {
   parseDivisionRankings,
   attachDivisionRanks,
 } = require('../src/core/scoreboardClient');
-const { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots } = require('../src/renderer/scoreboard');
+const { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots, countActiveSlots, splitHomeGames } = require('../src/renderer/scoreboard');
+const { HOME_LEAGUES } = require('../src/core/scoreboardClient');
 
 test('parseGameClock formats NBA CDN ISO durations cleanly', () => {
   assert.equal(parseGameClock('PT02M14.00S'), '2:14');
@@ -290,6 +291,31 @@ test('buildFindKeywords formats NBA and NFL city names and tricodes cleanly', ()
   );
 });
 
+test('countActiveSlots counts active streams regardless of picker state', () => {
+  assert.equal(countActiveSlots(null), 0);
+  assert.equal(countActiveSlots({ active: false, slots: [{ id: 'slot-1' }, { id: 'slot-2' }] }), 0);
+  assert.equal(countActiveSlots({ active: true, isPickerOpen: false, slots: [] }), 0);
+  assert.equal(
+    countActiveSlots({ active: true, isPickerOpen: false, slots: [{ id: 'slot-1' }, { id: 'slot-2' }] }),
+    2
+  );
+});
+
+test('home feed aggregates every supported league and splits live events from the rest of the day', () => {
+  for (const league of ['nba', 'nfl', 'soccer', 'ncaam', 'ncaaw', 'ncaaf', 'golf', 'mma', 'nhl', 'mlb', 'tennis', 'racing']) {
+    assert.ok(HOME_LEAGUES.includes(league), `home feed missing ${league}`);
+  }
+  const split = splitHomeGames([
+    { gameId: 'a', status: 'live' },
+    { gameId: 'b', status: 'upcoming' },
+    { gameId: 'c', status: 'live' },
+    { gameId: 'd', status: 'final' },
+  ]);
+  assert.deepEqual(split.live.map((g) => g.gameId), ['a', 'c']);
+  assert.deepEqual(split.others.map((g) => g.gameId), ['b', 'd']);
+  assert.deepEqual(splitHomeGames(null), { live: [], others: [] });
+});
+
 test('resolvePlayQueue starts multistream with marked cards plus target card, or only marked cards if already selected', () => {
   const g1 = { gameId: 'g1', awayTeam: { city: 'Boston', tricode: 'BOS' }, homeTeam: { city: 'Miami', tricode: 'MIA' } };
   const g2 = { gameId: 'g2', awayTeam: { city: 'San Antonio', tricode: 'SAS' }, homeTeam: { city: 'Cleveland', tricode: 'CLE' } };
@@ -336,6 +362,8 @@ test('renderer index.html integrates NBA/NFL tabs, separate Settings button, mul
     path.join(__dirname, '../src/renderer/index.html'),
     'utf8'
   );
+  assert.match(html, /id="tab-home"/);
+  assert.match(html, /id="tab-home"[^>]*is-active[^>]*data-league="home"/);
   assert.match(html, /id="tab-nba"/);
   assert.match(html, /id="tab-nfl"/);
   assert.match(html, /id="btn-scoreboard-settings"/);
@@ -409,4 +437,13 @@ test('renderer index.html integrates NBA/NFL tabs, separate Settings button, mul
   const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   assert.match(mainJs, /key === 'b' && !isSettingsOpen/);
   assert.match(mainJs, /input\.key === 'F11'/);
+  const ipcSection = mainJs.slice(mainJs.indexOf('function registerIpc()'));
+  assert.ok(ipcSection.length > 1000);
+  assert.doesNotMatch(ipcSection, /sendChatOverlayData\(target\)/);
+  assert.match(mainJs, /ipcMain\.handle\('ui:set-stream-loading'/);
+  assert.match(appJs, /setStreamLoading\?\.\(true\)/);
+  assert.match(appJs, /setStreamLoading\?\.\(false\)/);
+  assert.match(appJs, /syncStreamState\?\.\(\)/);
+  assert.match(scoreboardJs, /function countActiveSlots/);
+  assert.match(scoreboardJs, /function syncStreamState/);
 });

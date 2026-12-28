@@ -41,6 +41,7 @@ const COSMETIC_SHIELD_SCRIPT = `(() => {
       '[id*="popunder" i]:not(video),',
       '[class*="popup-ad" i]:not(video),',
       '[id*="popup-ad" i]:not(video),',
+      '.parallax:has(> script[src*="czernik.org"]),',
       '.adsbox,',
       '.ad-container:not(:has(video)),',
       'iframe[src*="doubleclick.net"],',
@@ -131,10 +132,30 @@ const COSMETIC_SHIELD_SCRIPT = `(() => {
         continue;
       }
       if (style.display === 'none' || style.visibility === 'hidden') continue;
-      if (style.position !== 'fixed' && style.position !== 'absolute') continue;
 
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
+
+      // Fake age checks that insist on clicking browser "Allow" are push-ad
+      // prompts. They are page elements, so network and popup blocking alone
+      // cannot remove them.
+      const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (text.length < 350 && /confirm.{0,100}over\\s*18.{0,100}click.{0,30}allow|click.{0,30}allow.{0,100}(?:view|watch|continue)|allow.{0,40}notifications/i.test(text)) {
+        hideAdElement(el);
+        let parent = el.parentElement;
+        for (let depth = 0; depth < 3 && parent && !isProtectedPlayerElement(parent); depth += 1) {
+          const parentText = (parent.innerText || '').replace(/\\s+/g, ' ').trim();
+          if (parentText.length > 500 || !/allow/i.test(parentText)) break;
+          const parentStyle = window.getComputedStyle(parent);
+          if (parentStyle.position === 'fixed' || parentStyle.position === 'absolute') {
+            hideAdElement(parent);
+            break;
+          }
+          parent = parent.parentElement;
+        }
+        continue;
+      }
+      if (style.position !== 'fixed' && style.position !== 'absolute') continue;
 
       const coversMostly = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
       const z = Number.parseInt(style.zIndex, 10);

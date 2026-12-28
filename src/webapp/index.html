@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-spinner-pictures="on">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' blob:;" />
+  <title>WillStream Web</title>
+  <link rel="icon" href="/web/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/web/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">W</span>
+        <div class="brand-copy">
+          <span class="brand-name">WillStream</span>
+          <span class="brand-sub">TV</span>
+        </div>
+      </div>
+
+      <nav class="league-nav" aria-label="Sports">
+        <div class="league-tabs" id="league-tabs" role="tablist" aria-label="Sports"></div>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="connection" id="connection" title="Server connection">
+          <span class="conn-dot" id="connection-dot"></span>
+          <span id="server-status">Connecting...</span>
+        </div>
+        <button class="top-btn" id="btn-token" type="button" title="Manage Web App access token">Access Token</button>
+        <button class="top-btn" id="btn-refresh" type="button" title="Refresh scores">Refresh</button>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow">WillStream Web</div>
+          <h1 id="league-title">Today's Sports</h1>
+          <p id="league-subtitle">Live now and all events today</p>
+          <div class="score-meta">
+            <span id="scoreboard-date"></span>
+            <span id="scoreboard-updated"></span>
+          </div>
+        </div>
+        <div class="search-card">
+          <form id="search-form" class="search-form">
+            <input
+              id="search-input"
+              type="search"
+              autocomplete="off"
+              placeholder="Search any team or event (e.g. Lakers, Arsenal, UFC)..."
+              aria-label="Search team, game, or event"
+            />
+            <button class="btn btn-primary" id="btn-search" type="submit">Find &amp; Play</button>
+          </form>
+          <p class="hint">Searches your configured sites and plays the best browser-compatible stream through this server.</p>
+        </div>
+      </section>
+
+      <section id="feature-hero" class="feature-hero hidden" aria-label="Featured event">
+        <div class="feature-hero-copy">
+          <div class="feature-meta">
+            <span class="hero-league-pill" id="feature-league">HOME</span>
+            <span class="status-pill upcoming" id="feature-status">Upcoming</span>
+            <span class="feature-series hidden" id="feature-series"></span>
+          </div>
+          <h2 class="feature-title" id="feature-title"></h2>
+          <p class="feature-detail" id="feature-detail"></p>
+          <div class="feature-actions">
+            <button class="btn btn-primary feature-watch-btn" id="btn-feature-watch" type="button">&#9654; Watch Now</button>
+          </div>
+        </div>
+        <div class="feature-art" id="feature-art" aria-hidden="true">
+          <img id="feature-away-logo" class="feature-team-logo" alt="" />
+          <span id="feature-away-fallback" class="feature-team-fallback away hidden"></span>
+          <span class="feature-vs" id="feature-vs">VS</span>
+          <img id="feature-home-logo" class="feature-team-logo" alt="" />
+          <span id="feature-home-fallback" class="feature-team-fallback home hidden"></span>
+        </div>
+      </section>
+
+      <div id="error-banner" class="banner error hidden" role="alert"></div>
+
+      <section id="loading-state" class="state-card hidden" aria-live="polite">
+        <span class="spinner"></span>
+        <span id="loading-text">Loading scoreboard...</span>
+      </section>
+
+      <section id="empty-state" class="state-card hidden">
+        <h2>No games scheduled</h2>
+        <p>Try another league or search for a team/event above.</p>
+      </section>
+
+      <section id="games-grid" class="games-grid" aria-label="Games"></section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section
+      id="player-overlay"
+      class="player-overlay hidden"
+      aria-hidden="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="player-title"
+    >
+      <div class="player-shell">
+        <header class="player-header">
+          <div class="player-heading">
+            <h2 id="player-title">Stream</h2>
+            <p id="player-status">Idle</p>
+          </div>
+          <div class="player-actions">
+            <select id="quality-select" class="quality-select" aria-label="Stream source" disabled>
+              <option value="">No sources</option>
+            </select>
+            <button class="btn btn-ghost" id="btn-player-retry" type="button">Retry</button>
+            <button class="btn btn-primary" id="btn-player-close" type="button">Close</button>
+          </div>
+        </header>
+        <div class="player-stage">
+          <video id="player-video" controls autoplay playsinline></video>
+          <div id="player-message" class="player-message hidden">
+            <span id="player-spinner" class="spinner hidden"></span>
+            <p id="player-message-text"></p>
+          </div>
+        </div>
+        <footer class="player-footer">
+          <div id="candidate-list" class="candidate-list"></div>
+        </footer>
+      </div>
+    </section>
+
+    <div id="token-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="token-title">
+      <form id="token-form" class="modal-card">
+        <div class="modal-brand" aria-hidden="true">W</div>
+        <h2 id="token-title">Connect to WillStream</h2>
+        <p id="token-message" class="modal-desc">Pair this browser using a code from WillStream Settings &rarr; Server &rarr; Device Pairing.</p>
+        <div id="pairing-fields">
+          <label class="modal-label" for="pairing-code-input">Pairing Code</label>
+          <input id="pairing-code-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABC-123" aria-label="Pairing code" />
+          <label class="modal-label" for="device-name-input">Device Name (optional)</label>
+          <input id="device-name-input" type="text" autocomplete="off" placeholder="My Phone" aria-label="Device name" />
+        </div>
+        <div id="token-fields" class="hidden">
+          <label class="modal-label" for="token-input">Access Token</label>
+          <input id="token-input" type="password" autocomplete="off" placeholder="Access token" aria-label="Access token" />
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-primary" id="btn-auth-primary" type="submit">Pair &amp; Connect</button>
+          <button class="btn btn-ghost" id="btn-token-clear" type="button">Forget Credentials</button>
+          <button class="btn btn-ghost" id="btn-token-cancel" type="button">Close</button>
+        </div>
+        <button class="link-btn auth-mode-toggle" id="btn-auth-mode-toggle" type="button">Use access token instead</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/web/hls.min.js"></script>
+  <script src="/web/dash.all.min.js"></script>
+  <script src="/web/app.js"></script>
+</body>
+</html>

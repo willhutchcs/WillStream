@@ -3,7 +3,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { normalizeTrainingHotkey } = require('./willblockClassifier');
+const {
+  normalizeTrainingHotkey,
+  normalizeWillblockSports,
+  normalizeSportId,
+} = require('./willblockClassifier');
 
 const DEFAULT_CUSTOM_RULES = [
   '# Add custom ad/tracker block rules (one per line):',
@@ -24,8 +28,27 @@ const DEFAULT_PROXY_SETTINGS = {
 
 const DEFAULT_API_SETTINGS = {
   enabled: true,
+  host: '127.0.0.1',
   port: 17845,
   token: '',
+  allowedOrigins: '',
+};
+
+const DEFAULT_TV_SERVER_SETTINGS = {
+  enabled: false,
+  host: '0.0.0.0',
+  port: 17846,
+  token: '',
+  allowWillblockClassify: true,
+  autoBroadcastClutch: true,
+};
+
+const DEFAULT_WEB_APP_SETTINGS = {
+  enabled: false,
+  host: '0.0.0.0',
+  port: 17847,
+  token: '',
+  requirePairing: true,
 };
 
 const DEFAULT_CUSTOM_THEME_COLORS = {
@@ -95,12 +118,17 @@ const DEFAULT_SETTINGS = {
   autoPlayClick: true,
   autoExtractIframe: true,
   bufferingFallbackPrompt: true,
+  disableLoadingSpinnerPictures: false,
   willblockEnabled: true,
   willblockMode: 'overlay',
   willblockMusicEnabled: true,
+  willblockPipTransition: true,
   willblockConfidenceThreshold: 0.6,
+  willblockSports: normalizeWillblockSports(),
+  willblockSportThresholds: {},
   trainingEnabled: true,
   trainingMistakeHotkey: 'F6',
+  trainingSport: 'basketball',
   menuMusicEnabled: true,
   chatOverlayEnabled: false,
   chatOverlayOpacity: 0.7,
@@ -111,6 +139,8 @@ const DEFAULT_SETTINGS = {
   windowBounds: { width: 1120, height: 680 },
   proxy: { ...DEFAULT_PROXY_SETTINGS },
   api: { ...DEFAULT_API_SETTINGS },
+  tvServer: { ...DEFAULT_TV_SERVER_SETTINGS },
+  webApp: { ...DEFAULT_WEB_APP_SETTINGS },
 };
 
 function normalizeChatOverlayOpacity(value, fallback = 0.7) {
@@ -121,14 +151,75 @@ function normalizeChatOverlayOpacity(value, fallback = 0.7) {
   return Math.round(clamped * 100) / 100;
 }
 
+function normalizeSportThresholds(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, value] of Object.entries(raw)) {
+    const id = normalizeSportId(key, '');
+    const num = Number(value);
+    if (!id || !Number.isFinite(num) || num < 0.5 || num > 0.99) continue;
+    out[id] = Math.round(num * 100) / 100;
+  }
+  return out;
+}
+
 class PresetStore {
   /**
    * @param {string} storageDir
    */
-  constructor(storageDir) {
+  constructor(storageDir, options = {}) {
     this.storageDir = storageDir;
     this.filePath = path.join(storageDir, 'willstream-config.json');
+    this.secretCodec = options.secretCodec || null;
     this.state = this._load();
+  }
+
+  _decodeSecrets(settings) {
+    const codec = this.secretCodec;
+    if (!settings || !codec || !codec.available) return settings;
+    return {
+      ...settings,
+      proxy: {
+        ...(settings.proxy || {}),
+        password: codec.decode(settings.proxy?.password || ''),
+      },
+      api: {
+        ...(settings.api || {}),
+        token: codec.decode(settings.api?.token || ''),
+      },
+      tvServer: {
+        ...(settings.tvServer || {}),
+        token: codec.decode(settings.tvServer?.token || ''),
+      },
+      webApp: {
+        ...(settings.webApp || {}),
+        token: codec.decode(settings.webApp?.token || ''),
+      },
+    };
+  }
+
+  _encodeSecretsForSave(settings) {
+    const codec = this.secretCodec;
+    if (!settings || !codec || !codec.available) return settings;
+    return {
+      ...settings,
+      proxy: {
+        ...(settings.proxy || {}),
+        password: codec.encode(settings.proxy?.password || ''),
+      },
+      api: {
+        ...(settings.api || {}),
+        token: codec.encode(settings.api?.token || ''),
+      },
+      tvServer: {
+        ...(settings.tvServer || {}),
+        token: codec.encode(settings.tvServer?.token || ''),
+      },
+      webApp: {
+        ...(settings.webApp || {}),
+        token: codec.encode(settings.webApp?.token || ''),
+      },
+    };
   }
 
   _load() {
@@ -138,23 +229,29 @@ class PresetStore {
         const parsed = JSON.parse(raw);
         const loadedSettings = parsed.settings || {};
         const customThemes = normalizeCustomThemes(loadedSettings.customThemes);
+        const mergedSettings = {
+          ...DEFAULT_SETTINGS,
+          ...loadedSettings,
+          customThemes,
+          theme: resolveActiveThemeId(loadedSettings.theme, customThemes),
+          trainingMistakeHotkey: normalizeTrainingHotkey(
+            loadedSettings.trainingMistakeHotkey || loadedSettings.trainingGameHotkey,
+            DEFAULT_SETTINGS.trainingMistakeHotkey
+          ),
+          trainingSport: normalizeSportId(loadedSettings.trainingSport, 'basketball'),
+          willblockSports: normalizeWillblockSports(loadedSettings.willblockSports),
+          willblockSportThresholds: normalizeSportThresholds(loadedSettings.willblockSportThresholds),
+          chatOverlayOpacity: normalizeChatOverlayOpacity(
+            loadedSettings.chatOverlayOpacity,
+            DEFAULT_SETTINGS.chatOverlayOpacity
+          ),
+          proxy: { ...DEFAULT_PROXY_SETTINGS, ...(loadedSettings.proxy || {}) },
+          api: { ...DEFAULT_API_SETTINGS, ...(loadedSettings.api || {}) },
+          tvServer: { ...DEFAULT_TV_SERVER_SETTINGS, ...(loadedSettings.tvServer || {}) },
+          webApp: { ...DEFAULT_WEB_APP_SETTINGS, ...(loadedSettings.webApp || {}) },
+        };
         return {
-          settings: {
-            ...DEFAULT_SETTINGS,
-            ...loadedSettings,
-            customThemes,
-            theme: resolveActiveThemeId(loadedSettings.theme, customThemes),
-            trainingMistakeHotkey: normalizeTrainingHotkey(
-              loadedSettings.trainingMistakeHotkey || loadedSettings.trainingGameHotkey,
-              DEFAULT_SETTINGS.trainingMistakeHotkey
-            ),
-            chatOverlayOpacity: normalizeChatOverlayOpacity(
-              loadedSettings.chatOverlayOpacity,
-              DEFAULT_SETTINGS.chatOverlayOpacity
-            ),
-            proxy: { ...DEFAULT_PROXY_SETTINGS, ...(loadedSettings.proxy || {}) },
-            api: { ...DEFAULT_API_SETTINGS, ...(loadedSettings.api || {}) },
-          },
+          settings: this._decodeSecrets(mergedSettings),
           presets: Array.isArray(parsed.presets) ? parsed.presets : [],
           sources: Array.isArray(parsed.sources) ? parsed.sources : [],
         };
@@ -165,8 +262,12 @@ class PresetStore {
     return {
       settings: {
         ...DEFAULT_SETTINGS,
+        willblockSports: normalizeWillblockSports(),
+        willblockSportThresholds: {},
         proxy: { ...DEFAULT_PROXY_SETTINGS },
         api: { ...DEFAULT_API_SETTINGS },
+        tvServer: { ...DEFAULT_TV_SERVER_SETTINGS },
+        webApp: { ...DEFAULT_WEB_APP_SETTINGS },
       },
       presets: [],
       sources: [],
@@ -175,7 +276,13 @@ class PresetStore {
 
   _save() {
     fs.mkdirSync(this.storageDir, { recursive: true });
-    fs.writeFileSync(this.filePath, JSON.stringify(this.state, null, 2), 'utf8');
+    const payload = {
+      ...this.state,
+      settings: this._encodeSecretsForSave(this.state.settings),
+    };
+    const tmp = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    fs.renameSync(tmp, this.filePath);
   }
 
   getSettings() {
@@ -188,12 +295,17 @@ class PresetStore {
         this.state.settings.trainingMistakeHotkey,
         DEFAULT_SETTINGS.trainingMistakeHotkey
       ),
+      trainingSport: normalizeSportId(this.state.settings.trainingSport, 'basketball'),
+      willblockSports: normalizeWillblockSports(this.state.settings.willblockSports),
+      willblockSportThresholds: normalizeSportThresholds(this.state.settings.willblockSportThresholds),
       chatOverlayOpacity: normalizeChatOverlayOpacity(
         this.state.settings.chatOverlayOpacity,
         DEFAULT_SETTINGS.chatOverlayOpacity
       ),
       proxy: { ...DEFAULT_PROXY_SETTINGS, ...(this.state.settings.proxy || {}) },
       api: { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}) },
+      tvServer: { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}) },
+      webApp: { ...DEFAULT_WEB_APP_SETTINGS, ...(this.state.settings.webApp || {}) },
     };
   }
 
@@ -211,6 +323,15 @@ class PresetStore {
         this.state.settings.chatOverlayOpacity ?? DEFAULT_SETTINGS.chatOverlayOpacity
       );
     }
+    if (Object.prototype.hasOwnProperty.call(safePatch, 'trainingSport')) {
+      safePatch.trainingSport = normalizeSportId(safePatch.trainingSport, 'basketball');
+    }
+    if (Object.prototype.hasOwnProperty.call(safePatch, 'willblockSports')) {
+      safePatch.willblockSports = normalizeWillblockSports(safePatch.willblockSports);
+    }
+    if (Object.prototype.hasOwnProperty.call(safePatch, 'willblockSportThresholds')) {
+      safePatch.willblockSportThresholds = normalizeSportThresholds(safePatch.willblockSportThresholds);
+    }
     const nextCustomThemes = Object.prototype.hasOwnProperty.call(safePatch, 'customThemes')
       ? normalizeCustomThemes(safePatch.customThemes)
       : normalizeCustomThemes(this.state.settings.customThemes);
@@ -227,12 +348,20 @@ class PresetStore {
     const nextApi = safePatch.api
       ? { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}), ...safePatch.api }
       : { ...DEFAULT_API_SETTINGS, ...(this.state.settings.api || {}) };
+    const nextTvServer = safePatch.tvServer
+      ? { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}), ...safePatch.tvServer }
+      : { ...DEFAULT_TV_SERVER_SETTINGS, ...(this.state.settings.tvServer || {}) };
+    const nextWebApp = safePatch.webApp
+      ? { ...DEFAULT_WEB_APP_SETTINGS, ...(this.state.settings.webApp || {}), ...safePatch.webApp }
+      : { ...DEFAULT_WEB_APP_SETTINGS, ...(this.state.settings.webApp || {}) };
 
     this.state.settings = {
       ...this.state.settings,
       ...safePatch,
       proxy: nextProxy,
       api: nextApi,
+      tvServer: nextTvServer,
+      webApp: nextWebApp,
     };
     this._save();
     return this.getSettings();
@@ -358,6 +487,7 @@ module.exports = {
   DEFAULT_CUSTOM_RULES,
   DEFAULT_PROXY_SETTINGS,
   DEFAULT_API_SETTINGS,
+  DEFAULT_WEB_APP_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_CUSTOM_THEME_COLORS,
   normalizeHexColor,

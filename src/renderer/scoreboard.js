@@ -9,6 +9,7 @@
   };
 
   function buildFindKeywords(game) {
+    if (game?.searchKeywords) return game.searchKeywords;
     const normalizeCity = (city) => {
       const cleaned = String(city || '').trim().toLowerCase();
       return CITY_NAME_MAP[cleaned] || cleaned;
@@ -42,6 +43,19 @@
         game: targetGame,
       },
     ];
+  }
+
+  function countActiveSlots(playerState) {
+    if (!playerState?.active) return 0;
+    return Array.isArray(playerState.slots) ? playerState.slots.length : 0;
+  }
+
+  function splitHomeGames(games) {
+    const list = Array.isArray(games) ? games : [];
+    return {
+      live: list.filter((game) => game?.status === 'live'),
+      others: list.filter((game) => game?.status !== 'live'),
+    };
   }
 
   function containsWholeToken(haystack, token) {
@@ -80,15 +94,37 @@
 
   if (typeof document === 'undefined') {
     if (typeof module !== 'undefined' && module.exports) {
-      module.exports = { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots };
+      module.exports = { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots, countActiveSlots, splitHomeGames };
     }
     return;
   }
 
+  const LEAGUE_LABELS = {
+    home: 'Home',
+    nba: 'NBA',
+    nfl: 'NFL',
+    soccer: 'Fútbol',
+    ncaam: 'NCAA MBB',
+    ncaaw: 'NCAA WBB',
+    ncaaf: 'NCAA FB',
+    nhl: 'NHL',
+    mlb: 'MLB',
+    golf: 'Golf',
+    mma: 'UFC / MMA',
+    tennis: 'Tennis',
+    racing: 'F1',
+    'big-events': 'Big Events',
+  };
+
+  function leagueLabel(league) {
+    return LEAGUE_LABELS[String(league || '').toLowerCase()] || String(league || '').toUpperCase();
+  }
+
   const state = {
-    league: 'nba',
+    league: 'home',
     games: [],
     selectedGameId: null,
+    heroGameId: null,
     gridFocused: true,
     multistreamQueue: [],
     drawerLeague: 'nba',
@@ -104,6 +140,7 @@
     badge: document.getElementById('scoreboard-badge'),
     title: document.getElementById('scoreboard-title'),
     subtitle: document.getElementById('scoreboard-subtitle'),
+    tabHome: document.getElementById('tab-home'),
     tabNba: document.getElementById('tab-nba'),
     tabNfl: document.getElementById('tab-nfl'),
     multistreamWatchBtn: document.getElementById('btn-multistream-watch'),
@@ -113,6 +150,20 @@
     errorBanner: document.getElementById('scoreboard-error'),
     emptyState: document.getElementById('scoreboard-empty'),
     grid: document.getElementById('games-grid'),
+    heroEl: document.getElementById('scoreboard-hero'),
+    heroTitle: document.getElementById('hero-title'),
+    heroDesc: document.getElementById('hero-desc'),
+    heroLeague: document.getElementById('hero-league'),
+    heroStatus: document.getElementById('hero-status'),
+    heroSeries: document.getElementById('hero-series'),
+    heroArt: document.getElementById('hero-art'),
+    heroLogoAway: document.getElementById('hero-logo-away'),
+    heroLogoHome: document.getElementById('hero-logo-home'),
+    heroFallbackAway: document.getElementById('hero-fallback-away'),
+    heroFallbackHome: document.getElementById('hero-fallback-home'),
+    heroVs: document.getElementById('hero-vs'),
+    heroWatchBtn: document.getElementById('btn-hero-watch'),
+    heroMultistreamBtn: document.getElementById('btn-hero-multistream'),
     meta: document.getElementById('scoreboard-meta'),
     toast: document.getElementById('scoreboard-toast'),
     drawerEl: document.getElementById('multistream-drawer'),
@@ -187,14 +238,14 @@
         wrap.innerHTML = '';
         const span = document.createElement('span');
         span.className = 'team-logo-fallback';
-        span.textContent = team.tricode;
+        span.textContent = teamMonogram(team);
         wrap.appendChild(span);
       });
       wrap.appendChild(img);
     } else {
       const span = document.createElement('span');
       span.className = 'team-logo-fallback';
-      span.textContent = team.tricode;
+      span.textContent = teamMonogram(team);
       wrap.appendChild(span);
     }
     return wrap;
@@ -220,7 +271,7 @@
 
     const tricodeEl = document.createElement('div');
     tricodeEl.className = 'team-tricode';
-    tricodeEl.textContent = team.tricode;
+    tricodeEl.textContent = teamCode(team);
 
     if (team.standingLabel || team.divisionRank) {
       const rankEl = document.createElement('span');
@@ -242,7 +293,11 @@
 
     const subEl = document.createElement('div');
     subEl.className = 'team-sub';
-    const fullName = [team.city, team.name].filter(Boolean).join(' ');
+    const teamCity = String(team.city || '').trim();
+    const teamName = String(team.name || '').trim();
+    const fullName = teamCity && teamName
+      ? (teamName.toLowerCase().startsWith(teamCity.toLowerCase()) ? teamName : `${teamCity} ${teamName}`)
+      : (teamName || teamCity);
     subEl.textContent = [fullName, team.record].filter(Boolean).join(' • ');
 
     names.append(tricodeEl, subEl);
@@ -259,6 +314,160 @@
     return row;
   }
 
+  function hashHue(text, offset = 0) {
+    const value = String(text || 'WillStream');
+    let hash = 0;
+    for (let i = 0; i < value.length; i += 1) {
+      hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0;
+    }
+    return (Math.abs(hash) + offset) % 360;
+  }
+
+  function teamShortName(team) {
+    if (!team) return 'TBD';
+    const name = String(team.name || '').trim();
+    if (name) return name;
+    return [team.city, team.tricode].filter(Boolean).join(' ').trim() || 'TBD';
+  }
+
+  function teamMonogram(team) {
+    const raw = String(team?.tricode || team?.name || team?.city || '?').trim();
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length > 1 && raw.length > 4) {
+      return words.slice(0, 3).map((word) => word[0]).join('').toUpperCase();
+    }
+    return raw.slice(0, 4).toUpperCase() || '?';
+  }
+
+  function teamCode(team) {
+    const raw = String(team?.tricode || team?.name || team?.city || '?').trim();
+    if (raw.length <= 5) return raw.toUpperCase();
+    return teamMonogram(team);
+  }
+
+  function attachTileTilt(tile) {
+    let frame = 0;
+    tile.addEventListener('pointermove', (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      const rect = tile.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = (event.clientX - rect.left) / rect.width;
+      const y = (event.clientY - rect.top) / rect.height;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        tile.style.setProperty('--ry', `${((x - 0.5) * 7).toFixed(2)}deg`);
+        tile.style.setProperty('--rx', `${((0.5 - y) * 5).toFixed(2)}deg`);
+        tile.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+        tile.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+      });
+    });
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      tile.style.setProperty('--rx', '0deg');
+      tile.style.setProperty('--ry', '0deg');
+    };
+    tile.addEventListener('pointerleave', reset);
+    tile.addEventListener('blur', reset);
+  }
+
+  function getFeaturedGame() {
+    if (!state.games.length) return null;
+    return (
+      state.games.find((g) => g.gameId === state.selectedGameId) ||
+      state.games.find((g) => g.status === 'live') ||
+      state.games[0]
+    );
+  }
+
+  function renderHero() {
+    if (!dom.heroEl) return;
+    const game = getFeaturedGame();
+    if (!game) {
+      dom.heroEl.classList.add('hidden');
+      state.heroGameId = null;
+      return;
+    }
+
+    state.heroGameId = game.gameId;
+    dom.heroEl.classList.remove('hidden');
+    const league = game.league || state.league;
+    const away = game.awayTeam || {};
+    const home = game.homeTeam || {};
+    const isEvent = Boolean(game.eventOnly);
+    dom.heroEl.style.setProperty('--hero-hue-a', String(hashHue(away.tricode || game.eventName || league)));
+    dom.heroEl.style.setProperty('--hero-hue-b', String(hashHue(home.tricode || league, 140)));
+    dom.heroEl.dataset.status = game.status || 'upcoming';
+    dom.heroEl.classList.toggle('hero-event', isEvent);
+
+    dom.heroLeague.textContent = leagueLabel(league).toUpperCase();
+    dom.heroStatus.className = `status-pill ${game.status}`;
+    dom.heroStatus.textContent = '';
+    if (game.status === 'live') {
+      const dot = document.createElement('span');
+      dot.className = 'live-dot';
+      dom.heroStatus.appendChild(dot);
+    }
+    dom.heroStatus.appendChild(document.createTextNode(getDisplayStatus(game)));
+    dom.heroSeries.textContent = game.seriesText || '';
+
+    if (isEvent) {
+      dom.heroTitle.textContent = game.eventName || 'Featured Event';
+      dom.heroDesc.textContent = [
+        game.seriesText,
+        game.arena,
+        game.status === 'upcoming' && game.startTimeUTC ? getDisplayStatus(game) : '',
+      ].filter(Boolean).join(' • ');
+    } else {
+      dom.heroTitle.textContent = `${teamShortName(away)} vs ${teamShortName(home)}`;
+      const detail = [];
+      if (game.status === 'live' || game.status === 'final') {
+        detail.push(`${teamCode(away) || 'AWY'} ${away.score ?? 0} — ${teamCode(home) || 'HOM'} ${home.score ?? 0}`);
+        if (game.statusLabel) detail.push(game.statusLabel);
+      } else if (game.startTimeUTC) {
+        detail.push(getDisplayStatus(game));
+      }
+      const records = [away.record, home.record];
+      if (records[0] && records[1]) {
+        detail.push(`${teamCode(away)} ${away.record} • ${teamCode(home)} ${home.record}`);
+      }
+      if (game.arena) detail.push(game.arena);
+      dom.heroDesc.textContent = detail.join(' • ');
+    }
+
+    const showArt = !isEvent;
+    dom.heroArt?.classList.toggle('hidden', !showArt);
+    const setArt = (img, fallbackEl, team) => {
+      const hasLogo = Boolean(team?.logoUrl);
+      if (img) {
+        if (hasLogo) {
+          img.src = team.logoUrl;
+          img.classList.remove('hidden');
+        } else {
+          img.removeAttribute('src');
+          img.classList.add('hidden');
+        }
+      }
+      if (fallbackEl) {
+        fallbackEl.textContent = hasLogo ? '' : teamMonogram(team);
+        fallbackEl.classList.toggle('hidden', hasLogo);
+      }
+    };
+    setArt(dom.heroLogoAway, dom.heroFallbackAway, away);
+    setArt(dom.heroLogoHome, dom.heroFallbackHome, home);
+    if (dom.heroVs) {
+      dom.heroVs.textContent = game.status === 'live' || game.status === 'final'
+        ? `${away.score ?? 0}–${home.score ?? 0}`
+        : 'VS';
+    }
+
+    if (dom.heroWatchBtn) dom.heroWatchBtn.disabled = state.isFinding;
+    if (dom.heroMultistreamBtn) {
+      const queued = state.multistreamQueue.some((item) => item.gameId === game.gameId);
+      dom.heroMultistreamBtn.textContent = queued ? '✓ In Multistream' : '+ Add to Multistream';
+      dom.heroMultistreamBtn.classList.toggle('is-queued', queued);
+    }
+  }
+
   function buildGameTile(game) {
     const tile = document.createElement('button');
     tile.type = 'button';
@@ -272,6 +481,13 @@
 
     const header = document.createElement('div');
     header.className = 'tile-header';
+
+    if (state.league === 'home' || game.league) {
+      const leagueTag = document.createElement('span');
+      leagueTag.className = 'league-tag';
+      leagueTag.textContent = leagueLabel(game.league || state.league);
+      header.appendChild(leagueTag);
+    }
 
     const pill = document.createElement('span');
     pill.className = `status-pill ${game.status}`;
@@ -302,8 +518,19 @@
 
     const rows = document.createElement('div');
     rows.className = 'matchup-rows';
-    rows.appendChild(createTeamRow(game.awayTeam, game.homeTeam, game));
-    rows.appendChild(createTeamRow(game.homeTeam, game.awayTeam, game));
+    if (game.eventOnly) {
+      const title = document.createElement('h3');
+      title.textContent = game.eventName;
+      rows.appendChild(title);
+      if (game.startTimeUTC && game.status === 'upcoming') {
+        const date = document.createElement('div');
+        date.textContent = new Date(game.startTimeUTC).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        rows.appendChild(date);
+      }
+    } else {
+      rows.appendChild(createTeamRow(game.awayTeam, game.homeTeam, game));
+      rows.appendChild(createTeamRow(game.homeTeam, game.awayTeam, game));
+    }
 
     tile.append(header, rows);
 
@@ -313,6 +540,22 @@
       footer.textContent = game.arena;
       tile.appendChild(footer);
     }
+
+    const cta = document.createElement('div');
+    cta.className = 'tile-cta';
+    const ctaPlay = document.createElement('span');
+    ctaPlay.className = 'tile-cta-play';
+    ctaPlay.setAttribute('aria-hidden', 'true');
+    ctaPlay.textContent = '▶';
+    const ctaLabel = document.createElement('span');
+    ctaLabel.textContent = game.status === 'live' ? 'Watch Live' : (game.eventOnly ? 'Find Stream' : 'Watch Stream');
+    cta.append(ctaPlay, ctaLabel);
+
+    const shine = document.createElement('span');
+    shine.className = 'tile-shine';
+    shine.setAttribute('aria-hidden', 'true');
+
+    tile.append(cta, shine);
 
     tile.addEventListener('click', () => {
       selectGame(game.gameId, false);
@@ -325,7 +568,75 @@
       }
     });
 
+    attachTileTilt(tile);
     return tile;
+  }
+
+  function buildHomeSection({ key, title, games, emptyText = '', live = false }) {
+    const section = document.createElement('section');
+    section.className = `home-section home-section-${key}`;
+    const heading = document.createElement('div');
+    heading.className = 'home-section-heading';
+    const titleEl = document.createElement('h2');
+    titleEl.className = `home-section-title${live ? ' is-live' : ''}`;
+    if (live) titleEl.appendChild(document.createElement('span')).className = 'live-dot';
+    titleEl.appendChild(document.createTextNode(title));
+    heading.appendChild(titleEl);
+    const count = document.createElement('span');
+    count.className = 'home-section-count';
+    count.textContent = String(games.length);
+    heading.appendChild(count);
+    section.appendChild(heading);
+
+    if (games.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'home-live-empty';
+      empty.textContent = emptyText || 'Nothing here right now.';
+      section.appendChild(empty);
+      return section;
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'home-section-grid';
+    for (const game of games) {
+      grid.appendChild(buildGameTile(game));
+    }
+
+    const viewport = document.createElement('div');
+    viewport.className = 'shelf-viewport';
+    const leftBtn = document.createElement('button');
+    leftBtn.type = 'button';
+    leftBtn.className = 'shelf-arrow left';
+    leftBtn.setAttribute('aria-label', 'Scroll left');
+    leftBtn.tabIndex = -1;
+    leftBtn.textContent = '‹';
+    const rightBtn = document.createElement('button');
+    rightBtn.type = 'button';
+    rightBtn.className = 'shelf-arrow right';
+    rightBtn.setAttribute('aria-label', 'Scroll right');
+    rightBtn.tabIndex = -1;
+    rightBtn.textContent = '›';
+    leftBtn.hidden = true;
+    rightBtn.hidden = true;
+
+    const updateArrows = () => {
+      const maxScroll = grid.scrollWidth - grid.clientWidth;
+      leftBtn.hidden = grid.scrollLeft <= 8;
+      rightBtn.hidden = maxScroll <= 8 || grid.scrollLeft >= maxScroll - 8;
+    };
+    const pageStep = () => Math.max(280, grid.clientWidth * 0.82);
+    leftBtn.addEventListener('click', () => grid.scrollBy({ left: -pageStep(), behavior: 'smooth' }));
+    rightBtn.addEventListener('click', () => grid.scrollBy({ left: pageStep(), behavior: 'smooth' }));
+    grid.addEventListener('scroll', updateArrows, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(updateArrows);
+      ro.observe(grid);
+    }
+    viewport.append(leftBtn, grid, rightBtn);
+    section.appendChild(viewport);
+    requestAnimationFrame(updateArrows);
+    setTimeout(updateArrows, 160);
+    return section;
   }
 
   function renderGames() {
@@ -333,6 +644,8 @@
     dom.grid.innerHTML = '';
 
     if (state.games.length === 0) {
+      dom.grid.classList.remove('is-home');
+      dom.heroEl?.classList.add('hidden');
       dom.emptyState?.classList.remove('hidden');
       return;
     }
@@ -342,11 +655,36 @@
       state.selectedGameId = state.games[0].gameId;
     }
 
+    if (state.league === 'home') {
+      dom.grid.classList.add('is-home');
+      const { live: liveGames, others: otherGames } = splitHomeGames(state.games);
+      const fragment = document.createDocumentFragment();
+      fragment.appendChild(buildHomeSection({
+        key: 'live',
+        title: 'Live Now',
+        games: liveGames,
+        emptyText: 'No live events right now.',
+        live: true,
+      }));
+      if (otherGames.length > 0) {
+        fragment.appendChild(buildHomeSection({
+          key: 'all',
+          title: 'All Events Today',
+          games: otherGames,
+        }));
+      }
+      dom.grid.appendChild(fragment);
+      renderHero();
+      return;
+    }
+
+    dom.grid.classList.remove('is-home');
     const fragment = document.createDocumentFragment();
     for (const game of state.games) {
       fragment.appendChild(buildGameTile(game));
     }
     dom.grid.appendChild(fragment);
+    renderHero();
   }
 
   function clearTileHighlight() {
@@ -372,16 +710,73 @@
       if (match) targetTile = tile;
     });
 
+    renderHero();
+
     if (focusTile && targetTile) {
       targetTile.focus({ preventScroll: false });
       targetTile.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
 
+  function findDirectionalTile(currentTile, direction) {
+    if (!dom.grid || !currentTile) return null;
+    const tiles = Array.from(dom.grid.querySelectorAll('.game-tile')).filter((tile) => tile !== currentTile);
+    const cur = currentTile.getBoundingClientRect();
+    if (!cur.width || !cur.height) return null;
+    const cx = cur.left + cur.width / 2;
+    const cy = cur.top + cur.height / 2;
+    const horizontal = direction === 'left' || direction === 'right';
+    let best = null;
+    let bestScore = Infinity;
+    for (const tile of tiles) {
+      const r = tile.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const tx = r.left + r.width / 2;
+      const ty = r.top + r.height / 2;
+      const dx = tx - cx;
+      const dy = ty - cy;
+      if (direction === 'right' && dx <= 12) continue;
+      if (direction === 'left' && dx >= -12) continue;
+      if (direction === 'down' && dy <= 12) continue;
+      if (direction === 'up' && dy >= -12) continue;
+      const primary = horizontal ? Math.abs(dx) : Math.abs(dy);
+      const cross = horizontal ? Math.abs(dy) : Math.abs(dx);
+      if (horizontal && cross > Math.max(60, cur.height * 0.55)) continue;
+      const score = primary + cross * 2.4;
+      if (score < bestScore) {
+        bestScore = score;
+        best = tile;
+      }
+    }
+    return best;
+  }
+
   function getExistingActiveCount() {
+    return countActiveSlots(global.WillStreamPlayer?.getStreamState?.());
+  }
+
+  let lastStreamSlotsSignature = '';
+
+  function getStreamSlotsSignature() {
     const playerState = global.WillStreamPlayer?.getStreamState?.();
-    if (!playerState?.active || !playerState?.isPickerOpen) return 0;
-    return Array.isArray(playerState.slots) ? playerState.slots.length : 0;
+    const slots = Array.isArray(playerState?.slots) ? playerState.slots : [];
+    return `${playerState?.active ? '1' : '0'}:${slots
+      .map((slot) => `${slot.id}:${slot.gameId || ''}:${slot.label || ''}`)
+      .join('|')}`;
+  }
+
+  function syncStreamState() {
+    const signature = getStreamSlotsSignature();
+    if (signature === lastStreamSlotsSignature) return;
+    lastStreamSlotsSignature = signature;
+    updateDrawerLeagueUI();
+    if (dom.drawerEl && !dom.drawerEl.classList.contains('hidden')) {
+      if (getExistingActiveCount() < 4 && (state.drawerGames || []).length === 0) {
+        loadDrawerGames(false);
+      } else {
+        renderDrawerGames();
+      }
+    }
   }
 
   function updateMultistreamUI() {
@@ -443,6 +838,7 @@
     }
     updateMultistreamUI();
     updateQueueBadgesInPlace();
+    renderHero();
   }
 
   async function launchMultistreamQueue(explicitItems = null) {
@@ -555,6 +951,8 @@
     return [
       dom.tabNba,
       dom.tabNfl,
+      document.getElementById('tab-big-events'),
+      document.getElementById('other-sport'),
       dom.multistreamWatchBtn,
       dom.menuMusicBtn,
       dom.refreshBtn,
@@ -602,6 +1000,11 @@
     if (e.key === '2') {
       e.preventDefault();
       switchLeague('nfl');
+      return;
+    }
+    if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      switchLeague('home');
       return;
     }
     if ((e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.metaKey) {
@@ -676,25 +1079,22 @@
     const cols = getGridColumnCount();
     let nextIndex = currentIndex;
 
+    const currentTile = dom.grid?.querySelector(
+      `.game-tile[data-game-id="${CSS.escape(state.games[currentIndex].gameId)}"]`
+    );
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const direction = e.key === 'ArrowRight' ? 'right' : e.key === 'ArrowLeft' ? 'left' : e.key === 'ArrowDown' ? 'down' : 'up';
+      const directional = findDirectionalTile(currentTile, direction);
+      if (directional) {
+        selectGame(directional.dataset.gameId, true);
+      } else if (direction === 'up') {
+        focusClosestToolbarControl(currentTile);
+      }
+      return;
+    }
+
     switch (e.key) {
-      case 'ArrowRight':
-        nextIndex = Math.min(total - 1, currentIndex + 1);
-        break;
-      case 'ArrowLeft':
-        nextIndex = Math.max(0, currentIndex - 1);
-        break;
-      case 'ArrowDown':
-        nextIndex = Math.min(total - 1, currentIndex + cols);
-        break;
-      case 'ArrowUp':
-        if (currentIndex - cols < 0) {
-          e.preventDefault();
-          const currentTile = dom.grid?.querySelector(`.game-tile[data-game-id="${CSS.escape(state.games[currentIndex].gameId)}"]`);
-          focusClosestToolbarControl(currentTile);
-          return;
-        }
-        nextIndex = currentIndex - cols;
-        break;
       case 'PageDown':
         nextIndex = Math.min(total - 1, currentIndex + cols * 2);
         break;
@@ -760,21 +1160,37 @@
 
   function updateLeagueUI(league) {
     const isNfl = league === 'nfl';
+    const isHome = league === 'home';
+    const label = {
+      home: 'Home',
+      ncaam: "NCAA Men's Basketball",
+      ncaaw: "NCAA Women's Basketball",
+      ncaaf: 'NCAA Football',
+    }[league] || leagueLabel(league);
     if (dom.badge) {
-      dom.badge.textContent = isNfl ? 'NFL' : 'NBA';
+      dom.badge.textContent = isHome ? 'HOME' : (league.startsWith('ncaa') ? 'NCAA' : label.toUpperCase());
       dom.badge.classList.toggle('is-nfl', isNfl);
     }
     if (dom.title) {
-      dom.title.textContent = isNfl ? 'NFL Scoreboard' : 'NBA Scoreboard';
+      dom.title.textContent = isHome ? "Today's Events" : label + ' Scoreboard';
+    }
+    if (dom.tabHome) {
+      dom.tabHome.classList.toggle('is-active', isHome);
+      dom.tabHome.setAttribute('aria-selected', String(isHome));
     }
     if (dom.tabNba) {
-      dom.tabNba.classList.toggle('is-active', !isNfl);
-      dom.tabNba.setAttribute('aria-selected', String(!isNfl));
+      dom.tabNba.classList.toggle('is-active', league === 'nba');
+      dom.tabNba.setAttribute('aria-selected', String(league === 'nba'));
     }
     if (dom.tabNfl) {
       dom.tabNfl.classList.toggle('is-active', isNfl);
       dom.tabNfl.setAttribute('aria-selected', String(isNfl));
     }
+    const more = document.getElementById('other-sport');
+    if (more) more.value = ['home', 'nba', 'nfl', 'big-events'].includes(league) ? '' : league;
+    const bigEvents = document.getElementById('tab-big-events');
+    bigEvents?.classList.toggle('is-active', league === 'big-events');
+    bigEvents?.setAttribute('aria-selected', String(league === 'big-events'));
   }
 
   function scheduleNextRefresh() {
@@ -799,7 +1215,9 @@
     if (!isAutoRefresh && dom.refreshBtn) {
       dom.refreshBtn.textContent = 'Loading...';
       if (dom.subtitle) {
-        dom.subtitle.textContent = `Loading ${requestedLeague.toUpperCase()} games...`;
+        dom.subtitle.textContent = requestedLeague === 'home'
+          ? "Loading today's events..."
+          : `Loading ${leagueLabel(requestedLeague)} games...`;
       }
     }
 
@@ -820,7 +1238,9 @@
     } catch (err) {
       if (state.league !== requestedLeague) return;
       if (dom.errorBanner) {
-        dom.errorBanner.textContent = `Could not load ${requestedLeague.toUpperCase()} scores: ${err.message}`;
+        dom.errorBanner.textContent = requestedLeague === 'home'
+          ? `Could not load today's events: ${err.message}`
+          : `Could not load ${leagueLabel(requestedLeague)} scores: ${err.message}`;
         dom.errorBanner.classList.remove('hidden');
       }
     } finally {
@@ -833,7 +1253,7 @@
   }
 
   function switchLeague(league) {
-    const next = league === 'nfl' ? 'nfl' : 'nba';
+    const next = league;
     if (state.league === next) return;
     state.league = next;
     state.selectedGameId = null;
@@ -843,10 +1263,12 @@
 
   function updateDrawerLeagueUI() {
     const isNfl = state.drawerLeague === 'nfl';
-    dom.drawerTabNba?.classList.toggle('is-active', !isNfl);
-    dom.drawerTabNba?.setAttribute('aria-selected', String(!isNfl));
+    dom.drawerTabNba?.classList.toggle('is-active', state.drawerLeague === 'nba');
+    dom.drawerTabNba?.setAttribute('aria-selected', String(state.drawerLeague === 'nba'));
     dom.drawerTabNfl?.classList.toggle('is-active', isNfl);
     dom.drawerTabNfl?.setAttribute('aria-selected', String(isNfl));
+    const more = document.getElementById('drawer-other-sport');
+    if (more) more.value = ['nba', 'nfl'].includes(state.drawerLeague) ? '' : state.drawerLeague;
 
     const playerState = global.WillStreamPlayer?.getStreamState?.();
     const activeCount = Array.isArray(playerState?.slots) ? playerState.slots.length : 0;
@@ -857,6 +1279,10 @@
 
   async function addGameFromDrawer(game) {
     if (!game || state.isFinding) return;
+    if (getExistingActiveCount() >= 4) {
+      showToast('Multistream is full (4/4). Close a stream before adding another.', 'error', 4500);
+      return;
+    }
     const matchup =
       game.awayTeam?.tricode && game.homeTeam?.tricode
         ? `${game.awayTeam.tricode} @ ${game.homeTeam.tricode}`
@@ -874,7 +1300,6 @@
 
     state.isFinding = true;
     try {
-      await playerBridge.closeMultistreamDrawer?.();
       const result = await playerBridge.playKeywords(keywords, game, { append: true });
       if (!result?.ok) {
         showToast(
@@ -898,6 +1323,13 @@
     if (!dom.drawerListEl) return;
     dom.drawerListEl.innerHTML = '';
     const activeSlots = global.WillStreamPlayer?.getStreamState?.()?.slots || [];
+    if (activeSlots.length >= 4) {
+      if (dom.drawerEmptyEl) {
+        dom.drawerEmptyEl.textContent = 'Multistream is full (4/4). Close a stream to add another game.';
+        dom.drawerEmptyEl.classList.remove('hidden');
+      }
+      return;
+    }
     const games = (state.drawerGames || []).filter((g) => !isGameWatchedInSlots(g, activeSlots));
     if (games.length === 0) {
       if (dom.drawerEmptyEl) {
@@ -946,7 +1378,7 @@
           left.appendChild(img);
         }
         const code = document.createElement('strong');
-        code.textContent = team.tricode;
+        code.textContent = teamCode(team);
         left.appendChild(code);
 
         if (team.standingLabel || team.divisionRank) {
@@ -966,7 +1398,8 @@
         return row;
       };
 
-      matchup.append(makeRow(game.awayTeam), makeRow(game.homeTeam));
+      if (game.eventOnly) matchup.textContent = game.eventName;
+      else matchup.append(makeRow(game.awayTeam), makeRow(game.homeTeam));
       btn.append(top, matchup);
       btn.addEventListener('click', () => addGameFromDrawer(game));
       frag.appendChild(btn);
@@ -976,20 +1409,21 @@
 
   async function loadDrawerGames(forceRefresh = false) {
     if (!global.willstream?.getScoreboard) return;
+    const requestedDrawerLeague = state.drawerLeague;
     if (dom.drawerRefreshBtn) {
       dom.drawerRefreshBtn.textContent = 'Loading...';
       dom.drawerRefreshBtn.disabled = true;
     }
     try {
       const payload = await global.willstream.getScoreboard({
-        league: state.drawerLeague,
+        league: requestedDrawerLeague,
         forceRefresh,
       });
       if (!payload?.ok) {
         throw new Error(payload?.error || 'Failed to load games.');
       }
       dom.drawerErrorEl?.classList.add('hidden');
-      const requestedDrawerLeague = state.drawerLeague;
+      if (requestedDrawerLeague !== state.drawerLeague) return;
       state.drawerGames = (payload.games || []).map((g) => ({ ...g, league: g.league || requestedDrawerLeague }));
       renderDrawerGames();
     } catch (err) {
@@ -1006,11 +1440,32 @@
   }
 
   function openMultistreamDrawer() {
+    const playerState = global.WillStreamPlayer?.getStreamState?.() || {};
+    const focusedSlot = (Array.isArray(playerState.slots) ? playerState.slots : []).find((slot) => slot.isFocused);
+    const focusedLeague = String(focusedSlot?.league || '').toLowerCase();
+    if (focusedLeague === 'nba' || focusedLeague === 'nfl') {
+      state.drawerLeague = focusedLeague;
+    }
+    lastStreamSlotsSignature = getStreamSlotsSignature();
     updateDrawerLeagueUI();
+    if (getExistingActiveCount() >= 4) {
+      dom.drawerErrorEl?.classList.add('hidden');
+      renderDrawerGames();
+      return;
+    }
     loadDrawerGames(true);
   }
 
   function init() {
+    document.getElementById('tab-big-events')?.addEventListener('click', () => switchLeague('big-events'));
+    document.getElementById('other-sport')?.addEventListener('change', e => { if (e.target.value) switchLeague(e.target.value); });
+    document.getElementById('drawer-other-sport')?.addEventListener('change', e => {
+      if (!e.target.value) return;
+      state.drawerLeague = e.target.value;
+      updateDrawerLeagueUI();
+      loadDrawerGames(false);
+    });
+    dom.tabHome?.addEventListener('click', () => switchLeague('home'));
     dom.tabNba?.addEventListener('click', () => switchLeague('nba'));
     dom.tabNfl?.addEventListener('click', () => switchLeague('nfl'));
     dom.multistreamWatchBtn?.addEventListener('click', () => launchMultistreamQueue());
@@ -1018,6 +1473,17 @@
       global.WillStreamPlayer?.openSettings?.();
     });
     dom.refreshBtn?.addEventListener('click', () => loadScoreboard(false));
+    dom.heroWatchBtn?.addEventListener('click', () => {
+      const game = state.games.find((g) => g.gameId === state.heroGameId) || getFeaturedGame();
+      if (!game) return;
+      const tileEl = dom.grid?.querySelector(`.game-tile[data-game-id="${CSS.escape(game.gameId)}"]`);
+      selectGame(game.gameId, false);
+      activateGame(game, tileEl);
+    });
+    dom.heroMultistreamBtn?.addEventListener('click', () => {
+      const game = state.games.find((g) => g.gameId === state.heroGameId) || getFeaturedGame();
+      if (game) toggleGameInQueue(game);
+    });
 
     dom.drawerCloseBtn?.addEventListener('click', () => {
       global.WillStreamPlayer?.closeMultistreamDrawer?.();
@@ -1056,8 +1522,10 @@
     buildFindKeywords,
     resolvePlayQueue,
     isGameWatchedInSlots,
+    countActiveSlots,
     showToast,
     openMultistreamDrawer,
+    syncStreamState,
     activateFocused() {
       const target = state.games.find((g) => g.gameId === state.selectedGameId) || state.games[0];
       if (target) return activateGame(target);
@@ -1066,7 +1534,7 @@
       focusClosestToolbarControl(null);
     },
     toggleLeague() {
-      setLeague(state.league === 'nba' ? 'nfl' : 'nba');
+      switchLeague(state.league === 'nba' ? 'nfl' : 'nba');
     },
     refresh() {
       return loadScoreboard(false);
@@ -1074,7 +1542,7 @@
   };
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots };
+    module.exports = { buildFindKeywords, resolvePlayQueue, isGameWatchedInSlots, countActiveSlots, splitHomeGames };
   }
 
   init();

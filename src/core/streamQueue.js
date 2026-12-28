@@ -146,6 +146,10 @@ class StreamFallbackQueue {
       .filter((r) => r && r.ok && r.embedUrl)
       .map((r) => ({ ...r }))
       .sort((a, b) => {
+        if (Number.isFinite(a.selectionScore) && Number.isFinite(b.selectionScore)) {
+          const difference = b.selectionScore - a.selectionScore;
+          if (difference) return difference;
+        }
         const bwDiff = (b.bitrateBps || 0) - (a.bitrateBps || 0);
         if (bwDiff !== 0) return bwDiff;
         const areaDiff = (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0);
@@ -161,7 +165,8 @@ class StreamFallbackQueue {
 
     if (activeEmbedUrl) {
       const idx = playable.findIndex((c) => c.embedUrl === activeEmbedUrl);
-      this.currentIndex = idx >= 0 ? idx : 0;
+      if (idx > 0) playable.unshift(...playable.splice(idx, 1));
+      this.currentIndex = 0;
     } else {
       this.currentIndex = 0;
     }

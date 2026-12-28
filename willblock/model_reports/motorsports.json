@@ -1,0 +1,14 @@
+{
+  "sport": "motorsports",
+  "evaluatedAt": "2026-12-23T02:51:53.410908+00:00",
+  "weights": "willblock\\models\\motorsports_vs_ad.pth",
+  "splitStrategy": "video-grouped",
+  "valSamples": 168,
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "falsePositiveRate": 0.0,
+  "ece": 0.0018,
+  "hardNegatives": null,
+  "caveat": "Video-grouped split metrics are only unbiased if the evaluated weights were trained without the validation groups. Original auto-trained models may have seen these frames during training; use retrain.py for leak-free validation metrics."
+}

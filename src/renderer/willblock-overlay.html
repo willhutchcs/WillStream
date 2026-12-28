@@ -189,6 +189,38 @@
     .hud-btn:hover {
       background: rgba(59, 130, 246, 0.45);
     }
+    @keyframes wbStageIn {
+      from {
+        opacity: 0;
+        transform: scale(0.982);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+    .overlay-stage.is-entering,
+    .video-stage.is-entering,
+    .retro-stage.is-entering {
+      animation: wbStageIn 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+    .overlay-stage,
+    .video-stage,
+    .retro-stage,
+    .overlay-hud {
+      transition: opacity 0.28s ease;
+    }
+    body.wb-returning .overlay-hud {
+      opacity: 0;
+    }
+    .overlay-hud.is-ad-pip {
+      border-color: rgba(10, 132, 255, 0.55);
+      background: rgba(10, 16, 30, 0.92);
+    }
+    .overlay-hud.is-ad-pip .hud-dot {
+      background: #0a84ff;
+      box-shadow: 0 0 8px rgba(10, 132, 255, 0.9);
+    }
   </style>
 </head>
 <body>
@@ -197,7 +229,7 @@
     <img id="overlay-img" class="overlay-image hidden" alt="Willblock commercial overlay" />
     <div id="overlay-fallback" class="overlay-fallback hidden">
       <h1>Commercial Break Muted</h1>
-      <p>Waiting for NBA game action to resume...</p>
+      <p>Waiting for game action to resume...</p>
     </div>
   </div>
 

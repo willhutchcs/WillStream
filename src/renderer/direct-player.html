@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WillStream Player</title>
+  <style>
+    html, body { width: 100%; height: 100%; margin: 0; background: #000; overflow: hidden; }
+    video { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
+    #status { position: fixed; inset: auto 12px 12px; width: fit-content; max-width: calc(100% - 24px);
+      padding: 8px 12px; border-radius: 5px; background: #171b20d9; color: #e9edf2;
+      font: 14px system-ui, sans-serif; pointer-events: none; }
+    #status.hidden { display: none; }
+  </style>
+</head>
+<body>
+  <video id="video" controls autoplay playsinline></video>
+  <div id="status">Loading stream…</div>
+  <script src="../../node_modules/hls.js/dist/hls.min.js"></script>
+  <script>
+    const video = document.getElementById('video');
+    const status = document.getElementById('status');
+    const src = new URLSearchParams(location.search).get('src');
+    function showError(message) {
+      status.textContent = message;
+      status.classList.remove('hidden');
+      document.title = 'WillStream Player Error';
+    }
+    video.addEventListener('playing', () => status.classList.add('hidden'));
+    video.addEventListener('error', () => showError('Stream playback failed. Try another source.'));
+    if (!src || !/^http:\/\/127\.0\.0\.1:\d+\/api\/tv\/proxy\?/.test(src)) {
+      showError('Invalid stream URL.');
+    } else if (window.Hls && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true, backBufferLength: 30 });
+      let networkRetries = 0;
+      let mediaRecoveries = 0;
+      hls.loadSource(src);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (++networkRetries <= 2) hls.startLoad();
+          else showError(`Stream request failed (HTTP ${data.response?.code || 'unknown'}). Try another source.`);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (++mediaRecoveries <= 2) hls.recoverMediaError();
+          else {
+            hls.destroy();
+            showError('Stream playback failed. Try another source.');
+          }
+        } else {
+          showError('Stream playback failed. Try another source.');
+        }
+      });
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = src;
+      video.play().catch(() => {});
+    } else {
+      showError('HLS playback is unavailable.');
+    }
+  </script>
+</body>
+</html>

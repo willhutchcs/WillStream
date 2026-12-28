@@ -1,11 +1,17 @@
 {
   "name": "willstream",
-  "version": "1.0.0",
+  "version": "1.3.2",
   "description": "Standalone cross-platform iframe stream viewer with custom Referer/Origin headers, ad/popup blocking, always-on-top, and borderless mode.",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
+    "start:tv": "electron . --tv-server",
+    "start:tv:node": "node src/main/tvServer.js",
     "test": "node --test tests/*.test.js",
+    "test:e2e": "node scripts/e2e/run-all.js",
+    "test:all": "npm test && npm run test:e2e",
+    "release:manifest": "node scripts/release/create-update-manifest.js",
+    "release:mirror": "node scripts/release/mirror-public-release.js",
     "build:win": "electron-builder --win",
     "build:linux": "electron-builder --linux"
   },
@@ -34,17 +40,37 @@
       "music/**/*",
       "videos/**/*",
       "willblock/nba_vs_ad.onnx",
+      "willblock/*.int8.onnx",
+      "willblock/model_manifest.json",
       "willblock/Willblock-main/overlay.jpg",
       "willblock/Willblock-main/music.mp3",
+      "willblock/Willblock-main/test_scs.jpg",
+      "!node_modules/onnxruntime-web/**/*",
+      "node_modules/onnxruntime-web/package.json",
+      "node_modules/onnxruntime-web/dist/ort.node.min.js",
+      "node_modules/onnxruntime-web/dist/ort.node.min.mjs",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs",
+      "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
+      "!node_modules/dashjs/**/*",
+      "node_modules/dashjs/package.json",
+      "node_modules/dashjs/dist/modern/umd/dash.all.min.js",
+      "node_modules/dashjs/dist/legacy/umd/dash.all.min.js",
+      "!node_modules/hls.js/**/*",
+      "node_modules/hls.js/package.json",
+      "node_modules/hls.js/dist/hls.min.js",
+      "!node_modules/**/*.map",
+      "!node_modules/**/*.md",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "portable",
         "nsis"
       ]
     },
     "linux": {
+      "icon": "build/icon.png",
       "target": [
         "AppImage",
         "deb"
@@ -53,6 +79,8 @@
     }
   },
   "dependencies": {
+    "dashjs": "^5.3.0",
+    "hls.js": "^1.6.0",
     "onnxruntime-web": "^1.31.1"
   }
 }

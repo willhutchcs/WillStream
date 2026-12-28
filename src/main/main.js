@@ -3,9 +3,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, WebContentsView, session, ipcMain, shell, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, session, ipcMain, shell, nativeImage, safeStorage } = require('electron');
 
 const { parseStreamInput, normalizeUrl } = require('../core/inputParser');
 const {
@@ -16,9 +16,11 @@ const {
   isMediaRequest,
 } = require('../core/adblock');
 const { CHAT_OBSERVER_SCRIPT } = require('../core/chatObserverScript');
-const { applyOutgoingHeaders, stripFrameRestrictions, normalizeHeaderUrl, cleanUserAgent } = require('../core/networkPolicy');
+const { applyOutgoingHeaders, stripFrameRestrictions, normalizeHeaderUrl, cleanUserAgent, setHeaderCaseInsensitive } = require('../core/networkPolicy');
 const { PresetStore } = require('../core/presetStore');
 const { SourceFileStore } = require('../core/sourceFileStore');
+const { SportsCatalog, StreamHistory, discoveryConcurrency, withDiscoverySlot, hostKey } = require('../core/discovery');
+const { isSports4u, searchSports4uEvents } = require('../core/sports4u');
 const { FilterListStore } = require('../core/filterListStore');
 const { AUTO_PLAY_SCRIPT } = require('../core/autoPlayScript');
 const { COSMETIC_SHIELD_SCRIPT } = require('../core/cosmeticShieldScript');
@@ -33,6 +35,7 @@ const {
   parseKeywords,
   rankMatchedLinks,
   fetchAndScrapeSite,
+  searchJsonStreamCatalog,
 } = require('../core/siteScraper');
 const {
   extractIframesFromHtml,
@@ -42,12 +45,46 @@ const {
   isSameSiteFamily,
 } = require('../core/iframeExtractor');
 const { LocalEmbedServer } = require('./embedServer');
-const { LocalApiServer } = require('./apiServer');
+const { createServerRuntime } = require('./serverRuntime');
+const { getLanUrls } = require('../core/hlsProxy');
+const { DevicePairingStore } = require('../core/devicePairing');
+const { createSecretCodec } = require('../core/secretCodec');
+const { createLogger } = require('../core/logger');
+const { summarizeProcessMetrics, evaluatePerformanceBudget } = require('../core/performanceBudget');
+const { ProviderRegistry, ProviderHealth, createDefaultProviders } = require('../core/providerRegistry');
+const {
+  ModelTelemetry,
+  getModelRegistryStatus,
+  backupModelFiles,
+  recordModelVersion,
+  rollbackModel,
+} = require('../core/modelRegistry');
+const {
+  applyFocusToSlots,
+  resolveCloseTransition,
+  cycleFocusId,
+  normalizeLayoutMode,
+} = require('../core/streamSessionCore');
+const {
+  createDiagnosticRunId,
+  sanitizeDiagnostic,
+  appendStreamDiagnostic,
+} = require('../core/streamDiagnostics');
 const { BufferingTracker, StreamFallbackQueue } = require('../core/streamQueue');
 const { computeStreamLayoutBounds } = require('../core/streamLayout');
 const { getScoreboard } = require('../core/scoreboardClient');
 const { ClutchTracker } = require('../core/clutchDetector');
 const { checkForGitUpdates, applyGitUpdate, getLocalGitHeadSync } = require('../core/gitUpdater');
+const { checkSignedReleaseUpdate, downloadVerifiedArtifact } = require('../core/signedUpdater');
+const { fetchLatestReleaseUpdate, downloadReleaseAsset } = require('../core/releaseUpdater');
+const {
+  isWillblockPipTransitionEnabled,
+  computeCornerPipBounds,
+  easeOutCubic,
+  lerpBounds,
+  boundsEqual,
+} = require('../core/willblockPip');
+const { IPC_CHANNELS, validateIpcPayload } = require('../core/ipcContract');
 const { isConfirmKey, mapRemoteKeyAction } = require('../core/remoteControl');
 const {
   buildFloatingNotifications,
@@ -57,7 +94,15 @@ const {
 } = require('../core/notificationState');
 const {
   INPUT_SIZE: WILLBLOCK_INPUT_SIZE,
+  BROADCAST_SPORTS,
+  SPORT_DEFINITIONS,
   isNbaBroadcast,
+  detectBroadcastSport,
+  normalizeSportId,
+  getSportDefinition,
+  getSportLabel,
+  normalizeWillblockSports,
+  isWillblockSportEnabled,
   advanceAdDetectionState,
   hotkeyMatchesElectronInput,
   getCorrectedTrainingLabel,
@@ -72,6 +117,47 @@ const {
 
 const APP_ROOT = path.resolve(__dirname, '../..');
 
+function createElectronSecretCodec() {
+  try {
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      return createSecretCodec({
+        encrypt: (value) => safeStorage.encryptString(String(value)).toString('base64'),
+        decrypt: (encoded) => safeStorage.decryptString(Buffer.from(String(encoded), 'base64')),
+      });
+    }
+  } catch {
+    // Fall back to plaintext when OS secure storage is unavailable.
+  }
+  return createSecretCodec(null);
+}
+
+function samplePerformanceBudget(reason = 'periodic') {
+  try {
+    const summary = summarizeProcessMetrics(app.getAppMetrics());
+    const evaluation = evaluatePerformanceBudget(summary, { slotsCount: streamSlots.length });
+    latestPerformanceSnapshot = {
+      at: new Date().toISOString(),
+      reason,
+      totals: summary.totals,
+      processes: summary.processes,
+      withinBudget: evaluation.withinBudget,
+      violations: evaluation.violations,
+      budget: evaluation.budget,
+    };
+    if (!evaluation.withinBudget) {
+      logger?.warn('performance.budget_exceeded', {
+        reason,
+        slotsCount: streamSlots.length,
+        violations: evaluation.violations,
+        totals: summary.totals,
+      });
+    }
+    return latestPerformanceSnapshot;
+  } catch {
+    return latestPerformanceSnapshot;
+  }
+}
+
 // Allow embedded video players to start playback smoothly inside the standalone window
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
@@ -80,6 +166,7 @@ const STREAM_PARTITION = 'persist:willstream-player';
 const MAX_BLOCKED_LOG = 100;
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 const IS_WILLBLOCK_TEST = process.argv.includes('--willblock-test');
+const IS_TV_SERVER = process.argv.includes('--tv-server');
 
 const MAX_STREAM_SLOTS = 4;
 const CLUTCH_POLL_INTERVAL_MS = 30_000;
@@ -97,15 +184,86 @@ let currentBufferingPrompt = null;
 let currentClutchAlert = null;
 let currentGitUpdateAlert = null;
 let gitUpdateChecking = false;
+let lastUpdateCheckError = '';
+let lastUpdateCheckedAt = '';
+let updateCheckInterval = null;
+const UPDATE_RELEASES_OWNER = String(process.env.WILLSTREAM_UPDATE_REPO_OWNER || 'willhutchcs').trim();
+const UPDATE_RELEASES_REPO = String(process.env.WILLSTREAM_UPDATE_REPO_NAME || 'WillStream').trim();
+const UPDATE_RELEASE_API_URL = String(process.env.WILLSTREAM_UPDATE_API_URL || '').trim();
+const UPDATE_RELEASE_TOKEN = String(process.env.WILLSTREAM_UPDATE_GITHUB_TOKEN || '').trim();
 const STARTED_GIT_HEAD_SHA = getLocalGitHeadSync(APP_ROOT);
 let notifFocusState = { focusedKind: '', focusedButtonIndex: 0 };
 
 const willblockAssets = resolveWillblockAssets(APP_ROOT);
 const menuMusicPath = resolveMenuMusicPath(APP_ROOT);
-const willblockClassifier = new WillblockClassifier({
-  modelPath: willblockAssets.modelPath,
-  threshold: 0.6,
-});
+const willblockClassifiers = new Map();
+
+function getWillblockClassifierForSport(sportId) {
+  const id = normalizeSportId(sportId, 'basketball');
+  const modelPath = willblockAssets.models?.[id] || willblockAssets.modelPath;
+  if (!modelPath) return null;
+  let classifier = willblockClassifiers.get(modelPath);
+  if (!classifier) {
+    classifier = new WillblockClassifier({ modelPath, threshold: 0.6 });
+    willblockClassifiers.set(modelPath, classifier);
+  }
+  return classifier;
+}
+
+const willblockClassifier = {
+  setThreshold: (threshold) => getWillblockClassifierForSport('basketball')?.setThreshold(threshold),
+  classifyNativeImage: (image, sportId = 'basketball') => getWillblockClassifierForSport(sportId)?.classifyNativeImage(image),
+  classifyBitmap: (...args) => getWillblockClassifierForSport('basketball')?.classifyBitmap(...args),
+  load: (...args) => getWillblockClassifierForSport('basketball')?.load(...args),
+  reloadModel: (...args) => getWillblockClassifierForSport('basketball')?.reloadModel(...args),
+};
+
+function getWillblockThresholdForSport(settings, sportId) {
+  const id = normalizeSportId(sportId, 'basketball');
+  const thresholds = settings?.willblockSportThresholds;
+  if (thresholds && typeof thresholds === 'object') {
+    const override = Number(thresholds[id]);
+    if (Number.isFinite(override) && override >= 0.5 && override <= 0.99) {
+      return override;
+    }
+  }
+  return typeof settings?.willblockConfidenceThreshold === 'number'
+    ? settings.willblockConfidenceThreshold
+    : 0.6;
+}
+
+function resolveSlotBroadcastSport(slot) {
+  if (!slot) return '';
+  return detectBroadcastSport({
+    league: slot.league,
+    gameId: slot.gameId,
+    keywords: slot.keywords,
+    label: slot.label,
+    title: slot.title,
+  });
+}
+
+function refreshSlotWillblockEligibility(slot, settings = (presetStore ? presetStore.getSettings() : {})) {
+  if (!slot) return false;
+  const sport = resolveSlotBroadcastSport(slot);
+  const eligible = Boolean(sport && isWillblockSportEnabled(settings, sport));
+  slot.sport = sport || '';
+  if (slot.willblockEligible !== eligible) {
+    slot.willblockEligible = eligible;
+    if (!eligible) {
+      slot.adBlocked = false;
+      slot.adConsecutiveHits = 0;
+      slot.adConsecutiveGames = 0;
+      slot.adConfidence = 0;
+      slot.gamePiPActive = false;
+      slot.returningFromAdPip = false;
+    }
+  } else {
+    slot.willblockEligible = eligible;
+  }
+  return eligible;
+}
+
 let willblockMonitorTimer = null;
 let willblockScanning = false;
 
@@ -122,23 +280,38 @@ let latestClutchCandidates = [];
 let lastClutchSignature = '';
 let presetStore = null;
 let sourceFileStore = null;
+let sportsCatalog;
+let streamHistory;
+const recentFinderResults = new Map();
 let sourcesWatcher = null;
 let filterListStore = null;
 let adBlocker = null;
 let embedServer = null;
-let apiServer = null;
-let apiRuntimeStatus = { running: false, port: 0, error: '' };
+let serverRuntime = null;
+let pairingStore = null;
+let logger = null;
+let modelTelemetry = null;
+let latestPerformanceSnapshot = null;
+let providerRegistry = null;
+let streamSessionCleanUa = '';
 let activeProxyAuth = null;
 const proxyAuthAttempts = new Map();
 const fallbackQueue = new StreamFallbackQueue();
 const bufferingTracker = new BufferingTracker();
 let bufferMonitorTimer = null;
 let bufferPromptOpen = false;
+let latestFinderRunId = 0;
 
 let currentChromeHeight = 94;
 let isBorderless = false;
 let isMuted = false;
 let isSettingsOpen = false;
+let isStreamLoadingOpen = false;
+
+function availableSources() {
+  const manual = sourceFileStore.listSources();
+  return sportsCatalog ? sportsCatalog.merge(manual) : manual;
+}
 
 function getFocusedSlot() {
   if (streamSlots.length === 0) return null;
@@ -148,6 +321,24 @@ function getFocusedSlot() {
 function getSlotByWcId(wcId) {
   if (typeof wcId !== 'number') return null;
   return streamSlots.find((s) => s.wcId === wcId) || null;
+}
+
+function setFocusedSlot(target, { soloAudio = true } = {}) {
+  if (!target) return;
+  const focusChanged = focusedSlotId !== target.id;
+  focusedSlotId = target.id;
+  applyFocusToSlots(streamSlots, target.id, { soloAudio });
+  if (focusChanged) {
+    bufferingTracker.reset();
+    if (currentBufferingPrompt) {
+      setBufferingPromptState(null);
+    }
+  }
+  syncAudioMuteState();
+  updateStreamBounds();
+  sendChatOverlayData(target);
+  sendToUI('stream:status', getStreamSnapshot());
+  evaluateClutchAlertsFromCache();
 }
 
 function serializeSlot(slot) {
@@ -166,8 +357,12 @@ function serializeSlot(slot) {
     videoWidth: slot.videoWidth || 0,
     videoHeight: slot.videoHeight || 0,
     isMuted: Boolean(slot.isMuted),
+    sport: slot.sport || '',
+    sportLabel: getSportLabel(slot.sport) || '',
     willblockEligible: Boolean(slot.willblockEligible),
     adBlocked: Boolean(slot.adBlocked),
+    adPipActive: isSlotAdPipActive(slot),
+    returningFromAdPip: Boolean(slot.returningFromAdPip),
     manualAdActive: Boolean(slot.manualAdActive),
     gamePiPActive: Boolean(slot.gamePiPActive),
     adConfidence: slot.adConfidence || 0,
@@ -203,29 +398,146 @@ function getWillblockMode() {
   return mode === 'video' || mode === 'game' ? mode : 'overlay';
 }
 
+function getSettingsSnapshot() {
+  return presetStore ? presetStore.getSettings() : {};
+}
+
+function isSlotAdPipActive(slot, settings = getSettingsSnapshot()) {
+  return Boolean(
+    slot?.active &&
+    !slot.loading &&
+    slot.willblockEligible &&
+    slot.adBlocked &&
+    !slot.willblockOverride &&
+    !slot.manualAdActive &&
+    settings.willblockEnabled !== false &&
+    isWillblockPipTransitionEnabled(settings)
+  );
+}
+
 function isSlotOverlayShown(slot) {
   if (!slot?.active || slot.loading) return false;
   if (slot.manualAdActive) return true;
-  const settings = presetStore ? presetStore.getSettings() : {};
+  const settings = getSettingsSnapshot();
   if (settings.willblockEnabled === false || !slot.willblockEligible || slot.willblockOverride) {
     return false;
   }
   if (slot.adBlocked) return true;
+  if (slot.returningFromAdPip) return true;
   return Boolean(slot.gamePiPActive && getWillblockMode() === 'game');
 }
 
 function computeGamePipBounds(box) {
-  const pipW = Math.max(180, Math.min(440, Math.round(box.width * 0.34)));
-  const pipH = Math.max(102, Math.min(Math.round(box.height * 0.44), Math.round((pipW * 9) / 16)));
-  const pad = 14;
-  const width = Math.min(pipW, box.width);
-  const height = Math.min(pipH, box.height);
-  return {
-    x: box.x + Math.max(0, box.width - width - pad),
-    y: box.y + Math.max(0, box.height - height - pad),
-    width,
-    height,
+  return computeCornerPipBounds(box);
+}
+
+function cancelViewBoundsAnimation(slot, key) {
+  if (!slot) return;
+  const anim = slot[`_boundsAnim_${key}`];
+  if (anim?.timer) clearTimeout(anim.timer);
+  slot[`_boundsAnim_${key}`] = null;
+}
+
+function setSlotViewBounds(slot, key, view, bounds, { duration = 0, onDone = null } = {}) {
+  if (!slot || !view || view.webContents?.isDestroyed?.()) return;
+  const target = {
+    x: Math.round(Number(bounds?.x) || 0),
+    y: Math.round(Number(bounds?.y) || 0),
+    width: Math.max(0, Math.round(Number(bounds?.width) || 0)),
+    height: Math.max(0, Math.round(Number(bounds?.height) || 0)),
   };
+  const prop = `_boundsAnim_${key}`;
+  const existing = slot[prop];
+  const doneCb = typeof onDone === 'function' ? onDone : null;
+  if (existing?.target && boundsEqual(existing.target, target)) {
+    if (doneCb) {
+      if (existing.done) doneCb();
+      else if (!existing.onDone) existing.onDone = doneCb;
+    }
+    return;
+  }
+  if (existing?.timer) clearTimeout(existing.timer);
+  const stored = slot[`_lastBounds_${key}`];
+  let current = existing?.current || stored || null;
+  if (!current && typeof view.getBounds === 'function') {
+    try {
+      const actual = view.getBounds();
+      if (actual && actual.width > 0 && actual.height > 0) current = { ...actual };
+    } catch {
+      // Ignore unsupported getBounds and fall back to an instant layout.
+    }
+  }
+  const ms = Math.max(0, Number(duration) || 0);
+  const applyNow = () => {
+    try {
+      if (!view.webContents.isDestroyed()) view.setBounds(target);
+    } catch {
+      // Ignore bounds updates after view teardown.
+    }
+    slot[`_lastBounds_${key}`] = target;
+    slot[prop] = { target, current: target, timer: null, done: true, onDone: null };
+    if (doneCb) doneCb();
+  };
+  if (ms <= 0 || !current || boundsEqual(current, target)) {
+    applyNow();
+    return;
+  }
+  const from = { ...current };
+  const state = {
+    target,
+    current: { ...from },
+    timer: null,
+    done: false,
+    onDone: doneCb,
+  };
+  slot[prop] = state;
+  const startedAt = Date.now();
+  const finish = () => {
+    if (slot[prop] !== state) return;
+    state.timer = null;
+    state.done = true;
+    state.current = { ...target };
+    try {
+      if (!view.webContents.isDestroyed()) view.setBounds(target);
+    } catch {
+      // Ignore bounds updates after view teardown.
+    }
+    slot[`_lastBounds_${key}`] = target;
+    const cb = state.onDone;
+    state.onDone = null;
+    if (cb) cb();
+  };
+  const tick = () => {
+    if (slot[prop] !== state) return;
+    const progress = Math.min(1, (Date.now() - startedAt) / ms);
+    const next = lerpBounds(from, target, easeOutCubic(progress));
+    state.current = next;
+    slot[`_lastBounds_${key}`] = next;
+    try {
+      if (!view.webContents.isDestroyed()) view.setBounds(next);
+    } catch {
+      // Ignore bounds updates after view teardown.
+    }
+    if (progress < 1) state.timer = setTimeout(tick, 16);
+    else finish();
+  };
+  tick();
+}
+
+function finishAdPipReturn(slot) {
+  if (!slot || !slot.returningFromAdPip) return;
+  slot.returningFromAdPip = false;
+  const stillShown = isSlotOverlayShown(slot);
+  if (!stillShown && slot.overlayView && !slot.overlayView.webContents.isDestroyed()) {
+    slot.overlayVisible = false;
+    slot.overlayView.setVisible(false);
+    sendOverlayState(slot, false);
+  }
+  if (slot.id === focusedSlotId && slot.view && !slot.view.webContents.isDestroyed()) {
+    slot.view.webContents.focus();
+  }
+  updateStreamBounds();
+  sendToUI('stream:status', getStreamSnapshot());
 }
 
 function shouldPlayWillblockMusic() {
@@ -236,7 +548,8 @@ function shouldPlayWillblockMusic() {
     settings.willblockMusicEnabled === false ||
     !willblockAssets.musicPath ||
     isPickerOpen ||
-    isSettingsOpen
+    isSettingsOpen ||
+    isStreamLoadingOpen
   ) {
     return false;
   }
@@ -352,6 +665,7 @@ function getStreamSnapshot() {
       focusedSlotId: null,
       layoutMode,
       isPickerOpen,
+      sideDrawerOpen: sideDrawerWidth > 0,
       playWillblockMusic: false,
       chatOverlayEnabled: Boolean(presetStore?.getSettings()?.chatOverlayEnabled),
     };
@@ -415,12 +729,13 @@ function updateStreamBounds() {
   const reservedDrawer = sideDrawerWidth > 0 ? Math.min(sideDrawerWidth, Math.floor(contentWidth * 0.48)) : 0;
   const availWidth = Math.max(0, contentWidth - reservedDrawer);
 
-  if (streamSlots.length === 0 || isSettingsOpen || isPickerOpen) {
+  if (streamSlots.length === 0 || isSettingsOpen || isPickerOpen || isStreamLoadingOpen) {
     for (const slot of streamSlots) {
       if (slot.view && !slot.view.webContents.isDestroyed()) {
         slot.view.setVisible(false);
       }
       if (slot.overlayView && !slot.overlayView.webContents.isDestroyed()) {
+        slot.overlayVisible = false;
         slot.overlayView.setVisible(false);
         sendOverlayState(slot, false);
       }
@@ -428,7 +743,7 @@ function updateStreamBounds() {
     if (chatOverlayView && !chatOverlayView.webContents.isDestroyed()) {
       chatOverlayView.setVisible(false);
     }
-    const homeNotifItems = !isSettingsOpen && !isPickerOpen ? getActiveFloatingNotificationItems() : [];
+    const homeNotifItems = !isSettingsOpen && !isPickerOpen && !isStreamLoadingOpen ? getActiveFloatingNotificationItems() : [];
     if (homeNotifItems.length > 0) {
       const view = ensureNotificationView();
       if (view && !view.webContents.isDestroyed()) {
@@ -467,6 +782,10 @@ function updateStreamBounds() {
     if (!slot.view || slot.view.webContents.isDestroyed()) return;
     const box = boxes[idx];
     if (!box) {
+      cancelViewBoundsAnimation(slot, 'view');
+      cancelViewBoundsAnimation(slot, 'overlay');
+      slot.overlayVisible = false;
+      slot.streamPipMode = 'full';
       slot.view.setVisible(false);
       if (slot.overlayView && !slot.overlayView.webContents.isDestroyed()) {
         slot.overlayView.setVisible(false);
@@ -477,29 +796,66 @@ function updateStreamBounds() {
     if (focusedSlot && slot.id === focusedSlot.id) {
       focusedBox = box;
     }
+    const slotSettings = getSettingsSnapshot();
+    const pipTransitionEnabled = isWillblockPipTransitionEnabled(slotSettings);
+    const mode = getWillblockMode();
     const showOverlay = isSlotOverlayShown(slot);
+    const returning = Boolean(showOverlay && slot.returningFromAdPip);
+    const adPip = Boolean(showOverlay && !returning && isSlotAdPipActive(slot, slotSettings));
+    const legacyPip = Boolean(
+      showOverlay &&
+      !returning &&
+      (slot.manualAdActive || (slot.gamePiPActive && !slot.adBlocked && mode === 'game'))
+    );
+    const streamToPip = Boolean(showOverlay && !returning && (adPip || legacyPip));
+    const previousPipMode = slot.streamPipMode || 'full';
+    const nextPipMode = streamToPip ? 'pip' : 'full';
+    const modeChanged = previousPipMode !== nextPipMode;
+    const animateTransition = pipTransitionEnabled && modeChanged;
+    slot.streamPipMode = nextPipMode;
+
     if (showOverlay && slot.overlayView && !slot.overlayView.webContents.isDestroyed()) {
-      const pipActive = Boolean(slot.manualAdActive || (slot.gamePiPActive && !slot.adBlocked && getWillblockMode() === 'game'));
       const wasVisible = Boolean(slot.overlayVisible);
-      slot.overlayView.setBounds(box);
+      setSlotViewBounds(slot, 'overlay', slot.overlayView, box, { duration: 0 });
       slot.overlayView.setVisible(true);
       slot.overlayVisible = true;
-      if (pipActive) {
+      if (returning) {
+        mainWindow.contentView.addChildView(slot.overlayView);
         mainWindow.contentView.addChildView(slot.view);
-        slot.view.setBounds(computeGamePipBounds(box));
+        try { slot.view.setBorderRadius?.(0); } catch { /* ignore */ }
         slot.view.setVisible(true);
+        setSlotViewBounds(slot, 'view', slot.view, box, {
+          duration: animateTransition ? 360 : 0,
+          onDone: () => {
+            if (slot.returningFromAdPip) {
+              setTimeout(() => finishAdPipReturn(slot), 0);
+            }
+          },
+        });
+      } else if (streamToPip) {
+        mainWindow.contentView.addChildView(slot.overlayView);
+        mainWindow.contentView.addChildView(slot.view);
+        try { slot.view.setBorderRadius?.(14); } catch { /* ignore */ }
+        slot.view.setVisible(true);
+        setSlotViewBounds(slot, 'view', slot.view, computeGamePipBounds(box), {
+          duration: animateTransition ? 360 : 0,
+        });
       } else {
         mainWindow.contentView.addChildView(slot.overlayView);
-        slot.view.setBounds(box);
+        try { slot.view.setBorderRadius?.(0); } catch { /* ignore */ }
+        setSlotViewBounds(slot, 'view', slot.view, box, { duration: 0 });
         slot.view.setVisible(true);
       }
       sendOverlayState(slot, true);
-      if (!wasVisible && getWillblockMode() === 'game' && (!pipActive || slot.manualAdActive)) {
+      if (!wasVisible && mode === 'game' && (!slot.gamePiPActive || slot.manualAdActive) && !returning) {
         slot.overlayView.webContents.focus();
       }
     } else {
+      try { slot.view.setBorderRadius?.(0); } catch { /* ignore */ }
       slot.view.setVisible(true);
-      slot.view.setBounds(box);
+      setSlotViewBounds(slot, 'view', slot.view, box, {
+        duration: animateTransition ? 360 : 0,
+      });
       if (slot.overlayView && !slot.overlayView.webContents.isDestroyed()) {
         slot.overlayVisible = false;
         slot.overlayView.setVisible(false);
@@ -632,12 +988,21 @@ function attachShortcuts(webContents) {
       }
       return;
     }
+    if (input.key === 'Escape' && !input.isAutoRepeat && !isSettingsOpen && sideDrawerWidth > 0) {
+      event.preventDefault();
+      sideDrawerWidth = 0;
+      updateStreamBounds();
+      sendChatOverlayData(getFocusedSlot());
+      sendToUI('stream:status', getStreamSnapshot());
+      return;
+    }
     if (hasVisibleFloatingNotifications()) {
       const focused = getFocusedSlot();
       const inRetroGame = Boolean(
         focused &&
         isSlotOverlayShown(focused) &&
         getWillblockMode() === 'game' &&
+        !focused.returningFromAdPip &&
         !focused.gamePiPActive &&
         !focused.manualAdActive
       );
@@ -667,6 +1032,7 @@ function attachShortcuts(webContents) {
         focused &&
         isSlotOverlayShown(focused) &&
         getWillblockMode() === 'game' &&
+        !focused.returningFromAdPip &&
         !focused.gamePiPActive &&
         !focused.manualAdActive
       );
@@ -807,11 +1173,31 @@ async function applyProxyToSession(targetSession, proxySettings, closeExisting =
   }
 }
 
+function forceCleanUserAgentHeader(headers, userAgent) {
+  if (!headers || !userAgent) return headers;
+  setHeaderCaseInsensitive(headers, 'User-Agent', userAgent);
+  return headers;
+}
+
+function blockAutomaticDownloads(targetSession) {
+  if (!targetSession || targetSession.__willstreamDownloadGuard) return;
+  targetSession.__willstreamDownloadGuard = true;
+  targetSession.on('will-download', (event) => {
+    event.preventDefault();
+  });
+}
+
 function setupStreamSession() {
   const streamSession = session.fromPartition(STREAM_PARTITION);
+  streamSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission !== 'notifications');
+  });
+  streamSession.setPermissionCheckHandler((_webContents, permission) => permission !== 'notifications');
+  blockAutomaticDownloads(streamSession);
   const chromeUa = cleanUserAgent(streamSession.getUserAgent());
   if (chromeUa) {
     streamSession.setUserAgent(chromeUa);
+    streamSessionCleanUa = chromeUa;
   }
 
   streamSession.webRequest.onBeforeRequest((details, callback) => {
@@ -861,6 +1247,7 @@ function setupStreamSession() {
       targetUrl: slot.url,
       referrer: details.referrer,
     });
+    forceCleanUserAgentHeader(requestHeaders, streamSessionCleanUa);
     callback({ requestHeaders });
   });
 
@@ -909,6 +1296,78 @@ async function inspectActiveStreamManifest(manifestUrl, slot) {
   } catch {
     // Ignore passive manifest probe failures
   }
+}
+
+async function inspectProbeFrames(wc) {
+  if (!wc || wc.isDestroyed() || !wc.mainFrame) return [];
+  const inspectFrameScript = `(() => ({
+    title: document.title || '',
+    iframeCount: document.querySelectorAll('iframe').length,
+    videoCount: document.querySelectorAll('video').length,
+    videos: Array.from(document.querySelectorAll('video')).slice(0, 8).map((v) => ({
+      src: v.currentSrc || v.getAttribute('src') || '',
+      readyState: v.readyState || 0,
+      networkState: v.networkState || 0,
+      paused: Boolean(v.paused),
+      width: v.videoWidth || 0,
+      height: v.videoHeight || 0,
+      currentTime: Number(v.currentTime || 0),
+      errorCode: v.error ? v.error.code : 0,
+      errorMessage: v.error ? (v.error.message || '') : '',
+    })),
+  }))()`;
+  const frames = [];
+  for (const frame of Array.from(wc.mainFrame.framesInSubtree).slice(0, 30)) {
+    const state = await frame.executeJavaScript(inspectFrameScript, false).catch((err) => ({
+      inspectError: err?.message || String(err),
+    }));
+    frames.push({ url: frame.url || '', ...state });
+  }
+  return frames;
+}
+
+async function inspectPlayerBlockMessage(wc) {
+  if (!wc || wc.isDestroyed() || !wc.mainFrame) return '';
+  for (const frame of Array.from(wc.mainFrame.framesInSubtree).slice(0, 30)) {
+    const message = await frame.executeJavaScript(`(() => {
+      const text = (document.body?.innerText || '').slice(0, 6000);
+      return /developer tools are not allowed|please close them and reload the page|devtools.{0,40}not allowed/i.test(text) ? text.slice(0, 350) : '';
+    })()`, false).catch(() => '');
+    if (message) return message;
+  }
+  return '';
+}
+
+async function inspectPlayerFailure(wc) {
+  if (!wc || wc.isDestroyed() || !wc.mainFrame) return '';
+  let playing = false;
+  let failureMessage = '';
+  for (const frame of Array.from(wc.mainFrame.framesInSubtree).slice(0, 30)) {
+    const result = await frame.executeJavaScript(`(() => {
+      const videos = Array.from(document.querySelectorAll('video'));
+      const playing = videos.some((v) => v.readyState >= 2 && !v.paused && !v.ended);
+      const text = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 2500);
+      const match = text.match(/could not play (?:this )?video|mediaError_[a-z_]+|fragParsingError|unable to load the stream|stream blocked on this site|file is ready to download|no streams? found|stream (?:is )?(?:offline|unavailable|not found)/i);
+      return { playing, message: match ? text.slice(0, 260) : '' };
+    })()`, false).catch(() => null);
+    if (!result) continue;
+    if (result.playing) playing = true;
+    if (result.message && !failureMessage) failureMessage = result.message;
+  }
+  if (playing) return '';
+  return failureMessage;
+}
+
+async function hasPlayingVideoAcrossFrames(wc) {
+  if (!wc || wc.isDestroyed() || !wc.mainFrame) return false;
+  for (const frame of Array.from(wc.mainFrame.framesInSubtree).slice(0, 30)) {
+    const playing = await frame.executeJavaScript(
+      `Array.from(document.querySelectorAll('video')).some((v) => v.readyState >= 2 && !v.paused && !v.ended)`,
+      false
+    ).catch(() => false);
+    if (playing) return true;
+  }
+  return false;
 }
 
 async function sampleVideoStatsAcrossFrames(wc, sampleWindowMs = 1200) {
@@ -997,6 +1456,17 @@ function evaluateClutchAlertsFromCache() {
   lastClutchSignature = sig;
   currentClutchAlert = nextAlert || null;
   sendToUI('clutch:alert', nextAlert);
+  const clutchPayload = {
+    alert: nextAlert || null,
+    alerts: latestClutchCandidates
+      .filter((item) => item?.game && item.game.status === 'live')
+      .filter((item) => Number(item.game.period || 0) >= 4)
+      .slice(0, 8),
+    updatedAt: new Date().toISOString(),
+  };
+  if (serverRuntime) {
+    serverRuntime.broadcastClutch(clutchPayload);
+  }
   updateStreamBounds();
 }
 
@@ -1063,21 +1533,19 @@ function startBufferMonitor() {
   })()`;
 
   bufferMonitorTimer = setInterval(async () => {
+    if (isStreamLoadingOpen) return;
     const focused = getFocusedSlot();
     if (
       !focused ||
       !focused.active ||
       focused.loading ||
-      bufferPromptOpen ||
       !focused.view ||
-      focused.view.webContents.isDestroyed() ||
-      presetStore.getSettings().bufferingFallbackPrompt === false
+      focused.view.webContents.isDestroyed()
     ) {
       return;
     }
 
     const nextCandidate = fallbackQueue.peekNext();
-    if (!nextCandidate) return;
 
     const wc = focused.view.webContents;
     if (!wc.mainFrame) return;
@@ -1092,7 +1560,16 @@ function startBufferMonitor() {
       }
     }
 
-    if (!focused.active || bufferPromptOpen) return;
+    if (!focused.active) return;
+
+    if (bestSample && !bestSample.paused && !bestSample.ended && focused.loadedAt && Date.now() - focused.loadedAt > 8000) {
+      const stalled = bestSample.readyState < 3 || (focused.lastHistoryPosition != null && Math.abs(bestSample.currentTime - focused.lastHistoryPosition) < 0.05);
+      streamHistory?.record(focused.url, stalled ? { bufferedMs: 1000 } : { playedMs: 1000 });
+      if (hostKey(focused.sourcePageUrl) !== hostKey(focused.url)) {
+        streamHistory?.record(focused.sourcePageUrl, stalled ? { bufferedMs: 1000 } : { playedMs: 1000 });
+      }
+      focused.lastHistoryPosition = bestSample.currentTime;
+    }
 
     const result = bufferingTracker.recordSample({
       active: focused.active,
@@ -1103,7 +1580,11 @@ function startBufferMonitor() {
       currentTime: bestSample ? bestSample.currentTime : 0,
     });
 
-    if (result.shouldPrompt) {
+    if (result.shouldPrompt && !bufferPromptOpen && nextCandidate && fallbackQueue.getCurrent()?.embedUrl === focused.url && presetStore.getSettings().bufferingFallbackPrompt !== false) {
+      if (focused.loadedAt && Date.now() - focused.loadedAt < 22000 && bestSample && bestSample.currentTime < 1) {
+        await switchBufferingFallbackStream().catch(() => {});
+        return;
+      }
       setBufferingPromptState({
         reason: result.reason,
         current: {
@@ -1147,21 +1628,28 @@ function pickWillblockVideoUrl(slot) {
 function sendOverlayState(slot, activeOverride = null) {
   if (!slot?.overlayView || slot.overlayView.webContents.isDestroyed()) return;
   const active = typeof activeOverride === 'boolean' ? activeOverride : isSlotOverlayShown(slot);
+  const cfg = presetStore ? presetStore.getSettings() : {};
   const mode = getWillblockMode();
   const manualAd = Boolean(active && slot.manualAdActive);
-  const pipActive = Boolean(active && (manualAd || (slot.gamePiPActive && !slot.adBlocked && mode === 'game')));
+  const returning = Boolean(active && slot.returningFromAdPip);
+  const pipActive = Boolean(active && !returning && (manualAd || (slot.gamePiPActive && !slot.adBlocked && mode === 'game')));
+  const adPipActive = Boolean(active && !returning && isSlotAdPipActive(slot, cfg));
   if (active && mode === 'video' && !slot.adVideoUrl) {
     slot.adVideoUrl = pickWillblockVideoUrl(slot);
   }
   const videos = listWillblockVideos(APP_ROOT);
-  const cfg = presetStore ? presetStore.getSettings() : {};
   slot.overlayView.webContents.send('willblock:overlay-state', {
     active,
     manualAd,
     pipActive,
+    adPipActive,
+    returning,
+    pipTransitionEnabled: isWillblockPipTransitionEnabled(cfg),
     mode,
     muted: Boolean(isMuted),
-    label: slot.label || slot.title || slot.hostname || 'NBA Stream',
+    label: slot.label || slot.title || slot.hostname || 'Stream',
+    sport: slot.sport || '',
+    sportLabel: getSportLabel(slot.sport) || 'Game',
     adConfidence: slot.adConfidence || 0,
     videoUrl: slot.adVideoUrl || '',
     videoCount: videos.length,
@@ -1212,8 +1700,11 @@ function toggleWillblockOverride(slotId) {
   if (!target) return getStreamSnapshot();
   target.willblockOverride = !target.willblockOverride;
   target.adConsecutiveHits = 0;
+  target.adConsecutiveGames = 0;
   if (target.willblockOverride) {
+    recordModelTelemetry(target.sport || 'basketball', 'overrides');
     target.adBlocked = false;
+    target.returningFromAdPip = false;
     target.gamePiPActive = false;
     target.manualAdActive = false;
   }
@@ -1228,9 +1719,11 @@ function toggleManualAd(slotId) {
   if (!target || !target.active || target.loading) return getStreamSnapshot();
   target.manualAdActive = !target.manualAdActive;
   target.adConsecutiveHits = 0;
+  target.adConsecutiveGames = 0;
   if (target.manualAdActive) {
     target.willblockOverride = false;
     target.gamePiPActive = false;
+    target.returningFromAdPip = false;
     target.adVideoUrl = '';
     ensureSlotOverlayView(target);
   }
@@ -1248,6 +1741,7 @@ function returnFromGamePiP(slotId) {
   if (!target) return getStreamSnapshot();
   target.gamePiPActive = false;
   target.manualAdActive = false;
+  target.returningFromAdPip = false;
   syncAudioMuteState();
   updateStreamBounds();
   if (target.view && !target.view.webContents.isDestroyed()) {
@@ -1259,6 +1753,49 @@ function returnFromGamePiP(slotId) {
 
 function getWillblockTrainingRoot() {
   return resolveWillblockTrainingDir(APP_ROOT, app.getPath('userData'));
+}
+
+function recordModelTelemetry(sportId, event, amount = 1) {
+  try {
+    const sport = normalizeSportId(sportId || 'basketball', 'basketball');
+    modelTelemetry?.record(sport, event, amount);
+  } catch {
+    // Telemetry must never affect playback.
+  }
+}
+
+function rollbackWillblockModel(sportId = 'basketball') {
+  const sport = normalizeSportId(sportId, 'basketball');
+  const result = rollbackModel({ appRoot: APP_ROOT, sport });
+  if (!result.ok) return result;
+  try {
+    if (result.onnxPath && fs.existsSync(result.onnxPath)) {
+      willblockAssets.models = willblockAssets.models || {};
+      willblockAssets.models[sport] = result.onnxPath;
+      if (sport === 'basketball') {
+        willblockAssets.modelPath = result.onnxPath;
+      }
+      const classifier = getWillblockClassifierForSport(sport);
+      if (classifier) {
+        classifier.modelPath = result.onnxPath;
+        classifier.reloadModel().catch((err) => {
+          logger?.warn('willblock.rollback_reload_failed', { sport, error: err?.message || String(err) });
+        });
+      }
+    }
+    recordModelTelemetry(sport, 'rollbacks');
+    logger?.info('willblock.model_rolled_back', { sport, backupId: result.backupId });
+    sendToUI('stream:status', getStreamSnapshot());
+    return {
+      ok: true,
+      ...result,
+      sportLabel: getSportLabel(sport) || sport,
+      registry: getModelRegistryStatus(APP_ROOT),
+      telemetry: modelTelemetry ? modelTelemetry.snapshot() : null,
+    };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
 }
 
 let isRetrainingModel = false;
@@ -1284,19 +1821,26 @@ function reportWrongWillblockReading(slotId) {
     const predictedLabel = reading.predictedLabel;
     const correctedLabel = getCorrectedTrainingLabel(predictedLabel);
     const jpegBuf = reading.captureImage.toJPEG(95);
+    const sport = normalizeSportId(reading.sport || target.sport || 'basketball', 'basketball');
     const result = saveWillblockTrainingSample(
       getWillblockTrainingRoot(),
       correctedLabel,
       jpegBuf,
-      target.label || target.title || target.hostname
+      target.label || target.title || target.hostname,
+      new Date(),
+      sport
     );
     reading.corrected = true;
     result.predictedLabel = predictedLabel;
+    result.sport = sport;
+    result.sportLabel = getSportLabel(sport) || 'Game';
+    recordModelTelemetry(sport, 'wrongReads');
 
     // If model falsely classified gameplay as an ad, restore the stream immediately
     if (predictedLabel === 'ad' && correctedLabel === 'game') {
       target.adBlocked = false;
       target.adConsecutiveHits = 0;
+      target.adConsecutiveGames = 0;
       target.gamePiPActive = false;
       syncAudioMuteState();
       updateStreamBounds();
@@ -1378,14 +1922,28 @@ async function findPythonWithTorch() {
   return null;
 }
 
-async function retrainWillblockModel() {
+async function retrainWillblockModel(sportId = 'basketball') {
   if (isRetrainingModel) {
     return { ok: false, error: 'Model retraining is already in progress.' };
   }
+  const sport = normalizeSportId(sportId, 'basketball');
+  const sportLabel = getSportLabel(sport) || sport;
   const dataDir = getWillblockTrainingRoot();
-  const stats = getWillblockTrainingStats(dataDir);
-  if (!stats.total) {
-    return { ok: false, error: 'No mistake screenshots saved yet. Report wrong readings while watching first.' };
+  const stats = getWillblockTrainingStats(dataDir, sport);
+  if (sport === 'basketball') {
+    if (!stats.total) {
+      return { ok: false, error: 'No mistake screenshots saved yet. Report wrong readings while watching first.' };
+    }
+  } else if (!stats.gameCount) {
+    return {
+      ok: false,
+      error: `No ${sportLabel} game screenshots saved yet. Watch a ${sportLabel} stream and report wrong readings first.`,
+    };
+  } else if (!stats.adCount) {
+    return {
+      ok: false,
+      error: 'No ad screenshots saved yet. Report a missed commercial as an ad first.',
+    };
   }
 
   const retrainScript = path.join(APP_ROOT, 'willblock', 'retrain.py');
@@ -1401,11 +1959,28 @@ async function retrainWillblockModel() {
     };
   }
 
-  const weightsPath = path.join(APP_ROOT, 'willblock', 'Willblock-main', 'nba_vs_ad.pth');
-  const onnxPath = willblockAssets.modelPath || path.join(APP_ROOT, 'willblock', 'nba_vs_ad.onnx');
+  const baseWeightsPath = path.join(APP_ROOT, 'willblock', 'Willblock-main', 'nba_vs_ad.pth');
+  const weightsPath = sport === 'basketball'
+    ? baseWeightsPath
+    : path.join(APP_ROOT, 'willblock', 'models', `${sport}_vs_ad.pth`);
+  const onnxPath = sport === 'basketball'
+    ? (willblockAssets.modelPath || path.join(APP_ROOT, 'willblock', 'nba_vs_ad.onnx'))
+    : path.join(APP_ROOT, 'willblock', `${sport}_vs_ad.onnx`);
 
   isRetrainingModel = true;
+  let backupRecord = null;
   try {
+    try {
+      backupRecord = backupModelFiles({
+        appRoot: APP_ROOT,
+        sport,
+        onnxPath,
+        weightsPath,
+        reason: 'retrain',
+      });
+    } catch (err) {
+      logger?.warn('willblock.backup_failed', { sport, error: err?.message || String(err) });
+    }
     const { stdout } = await execFileAsync(
       py.cmd,
       [
@@ -1417,6 +1992,8 @@ async function retrainWillblockModel() {
         weightsPath,
         '--onnx',
         onnxPath,
+        '--sport',
+        sport,
       ],
       { timeout: 10 * 60 * 1000, windowsHide: true }
     );
@@ -1427,12 +2004,56 @@ async function retrainWillblockModel() {
       return { ok: false, error: parsed.error || 'Retrain failed.' };
     }
 
-    willblockClassifier.modelPath = onnxPath;
-    await willblockClassifier.reloadModel();
-    willblockAssets.modelPath = onnxPath;
+    // A retrained float model supersedes any older quantized variant.
+    try {
+      const staleInt8 = onnxPath.replace(/\.onnx$/i, '.int8.onnx');
+      if (staleInt8 !== onnxPath && fs.existsSync(staleInt8)) fs.rmSync(staleInt8, { force: true });
+    } catch {
+      // Ignore stale quantized cleanup failures.
+    }
+    willblockAssets.models = willblockAssets.models || {};
+    const previousBase = willblockAssets.modelPath;
+    willblockAssets.models[sport] = onnxPath;
+    if (sport === 'basketball') {
+      willblockAssets.modelPath = onnxPath;
+      for (const def of SPORT_DEFINITIONS) {
+        if (!willblockAssets.models[def.id] || willblockAssets.models[def.id] === previousBase) {
+          willblockAssets.models[def.id] = onnxPath;
+        }
+      }
+    }
+    const classifier = getWillblockClassifierForSport(sport);
+    classifier.modelPath = onnxPath;
+    await classifier.reloadModel();
+
+    let modelVersion = null;
+    try {
+      modelVersion = recordModelVersion({
+        appRoot: APP_ROOT,
+        sport,
+        onnxPath,
+        weightsPath,
+        source: 'retrain',
+        metrics: {
+          trainAcc: parsed.trainAcc ?? null,
+          finalLoss: parsed.finalLoss ?? null,
+          samplesUsed: parsed.samplesUsed ?? null,
+          epochs: parsed.epochs ?? null,
+        },
+      });
+    } catch (err) {
+      logger?.warn('willblock.manifest_update_failed', { sport, error: err?.message || String(err) });
+    }
+    recordModelTelemetry(sport, 'retrains');
+    logger?.info('willblock.model_retrained', {
+      sport,
+      trainAcc: parsed.trainAcc ?? null,
+      samplesUsed: parsed.samplesUsed ?? null,
+    });
 
     for (const s of streamSlots) {
       s.adConsecutiveHits = 0;
+      s.adConsecutiveGames = 0;
       s.lastReading = null;
     }
     sendToUI('stream:status', getStreamSnapshot());
@@ -1440,7 +2061,13 @@ async function retrainWillblockModel() {
     return {
       ...parsed,
       ok: true,
-      stats: getWillblockTrainingStats(dataDir),
+      sport,
+      sportLabel,
+      stats: getWillblockTrainingStats(dataDir, sport),
+      backup: backupRecord ? { id: backupRecord.id, createdAt: backupRecord.createdAt } : null,
+      modelVersion,
+      registry: getModelRegistryStatus(APP_ROOT),
+      telemetry: modelTelemetry ? modelTelemetry.snapshot() : null,
     };
   } catch (err) {
     const errOut = String(err?.stderr || err?.message || err);
@@ -1473,7 +2100,7 @@ function startWillblockMonitor() {
   willblockMonitorTimer = setInterval(async () => {
     if (willblockScanning) return;
     const settings = presetStore ? presetStore.getSettings() : {};
-    if (settings.willblockEnabled === false || isSettingsOpen || isPickerOpen) {
+    if (settings.willblockEnabled === false || isSettingsOpen || isPickerOpen || isStreamLoadingOpen) {
       return;
     }
 
@@ -1483,6 +2110,7 @@ function startWillblockMonitor() {
         s.active &&
         !s.loading &&
         s.willblockEligible &&
+        isWillblockSportEnabled(settings, s.sport) &&
         !s.willblockOverride &&
         !s.manualAdActive &&
         s.view &&
@@ -1493,16 +2121,13 @@ function startWillblockMonitor() {
 
     willblockScanning = true;
     try {
-      willblockClassifier.setThreshold(
-        typeof settings.willblockConfidenceThreshold === 'number'
-          ? settings.willblockConfidenceThreshold
-          : 0.6
-      );
-
       for (const slot of candidates) {
         if (!slot.active || slot.loading || slot.willblockOverride || slot.manualAdActive || !slot.view || slot.view.webContents.isDestroyed()) {
           continue;
         }
+        const classifier = getWillblockClassifierForSport(slot.sport || 'basketball');
+        if (!classifier) continue;
+        classifier.setThreshold(getWillblockThresholdForSport(settings, slot.sport));
         const capture = await slot.view.webContents.capturePage().catch(() => null);
         if (!capture || capture.isEmpty()) continue;
 
@@ -1517,14 +2142,18 @@ function startWillblockMonitor() {
         const bmp = resized.toBitmap();
         if (isMostlyBlankBitmap(bmp)) continue;
 
-        const pred = await willblockClassifier.classifyBitmap(bmp, sz.width, sz.height).catch(() => null);
+        const pred = await classifier.classifyBitmap(bmp, sz.width, sz.height).catch(() => null);
         if (!pred || !slot.active || slot.loading || slot.willblockOverride) continue;
 
         const prevBlocked = Boolean(slot.adBlocked);
+        const telemetrySport = normalizeSportId(slot.sport || 'basketball', 'basketball');
+        recordModelTelemetry(telemetrySport, 'scans');
+        recordModelTelemetry(telemetrySport, pred.isAd ? 'adPredictions' : 'gamePredictions');
         slot.adConfidence = pred.adConfidence;
         slot.lastReading = {
           id: `${slot.id}-${Date.now()}`,
           predictedLabel: pred.isAd ? 'ad' : 'game',
+          sport: slot.sport || '',
           adConfidence: pred.adConfidence,
           gameConfidence: pred.gameConfidence,
           capturedAt: Date.now(),
@@ -1532,25 +2161,39 @@ function startWillblockMonitor() {
           corrected: false,
         };
         const nextAdState = advanceAdDetectionState(
-          { adBlocked: prevBlocked, consecutiveAds: slot.adConsecutiveHits },
+          {
+            adBlocked: prevBlocked,
+            consecutiveAds: slot.adConsecutiveHits,
+            consecutiveGames: slot.adConsecutiveGames,
+          },
           Boolean(pred.isAd)
         );
         slot.adBlocked = nextAdState.adBlocked;
         slot.adConsecutiveHits = nextAdState.consecutiveAds;
+        slot.adConsecutiveGames = nextAdState.consecutiveGames;
 
         if (slot.adBlocked) {
           if (!prevBlocked) {
             slot.adVideoUrl = '';
             slot.gamePiPActive = false;
+            slot.returningFromAdPip = false;
           }
           ensureSlotOverlayView(slot);
           sendOverlayState(slot, true);
-        } else if (prevBlocked && getWillblockMode() === 'game' && slot.overlayVisible) {
-          slot.gamePiPActive = true;
-          ensureSlotOverlayView(slot);
-          sendOverlayState(slot, true);
+        } else if (prevBlocked) {
+          if (isWillblockPipTransitionEnabled(settings)) {
+            slot.gamePiPActive = false;
+            slot.returningFromAdPip = true;
+            ensureSlotOverlayView(slot);
+            sendOverlayState(slot, true);
+          } else if (getWillblockMode() === 'game' && slot.overlayVisible) {
+            slot.gamePiPActive = true;
+            ensureSlotOverlayView(slot);
+            sendOverlayState(slot, true);
+          }
         }
         if (slot.adBlocked !== prevBlocked) {
+          recordModelTelemetry(telemetrySport, slot.adBlocked ? 'adBlocks' : 'gameResumes');
           syncAudioMuteState();
           updateStreamBounds();
         }
@@ -1646,7 +2289,7 @@ function ensureChatOverlayView() {
 
 function getActiveFloatingNotificationItems() {
   if (streamSlots.length === 0) {
-    if (isSettingsOpen || isPickerOpen || !currentGitUpdateAlert?.hasUpdate) return [];
+    if (isSettingsOpen || isPickerOpen || isStreamLoadingOpen || !currentGitUpdateAlert?.hasUpdate) return [];
     return buildFloatingNotifications({
       updateAlert: currentGitUpdateAlert,
       slotsCount: 0,
@@ -1665,33 +2308,184 @@ function hasVisibleFloatingNotifications() {
     !mainWindow.isDestroyed() &&
     !isSettingsOpen &&
     !isPickerOpen &&
+    !isStreamLoadingOpen &&
     getActiveFloatingNotificationItems().length > 0
   );
 }
 
-async function checkForGitUpdatesOnHome() {
-  if (IS_SMOKE_TEST || IS_WILLBLOCK_TEST) return;
-  if (gitUpdateChecking || currentGitUpdateAlert?.updating) return;
-  if (!mainWindow || mainWindow.isDestroyed() || streamSlots.length > 0 || isSettingsOpen || isPickerOpen) {
-    return;
-  }
+function getUpdateStateSnapshot() {
+  const alert = currentGitUpdateAlert;
+  const currentVersion = app.getVersion();
+  return {
+    checking: gitUpdateChecking,
+    available: Boolean(alert?.hasUpdate),
+    updating: Boolean(alert?.updating),
+    progress: Math.max(0, Math.min(100, Number(alert?.progress) || 0)),
+    version: alert?.version || '',
+    tagName: alert?.tagName || '',
+    title: alert?.releaseName || alert?.latestMessage || '',
+    notes: alert?.releaseNotes || alert?.latestMessage || '',
+    currentVersion,
+    kind: alert?.kind || '',
+    error: alert?.error || lastUpdateCheckError || '',
+    assetName: alert?.asset?.name || '',
+    assetSize: Number(alert?.asset?.size) || 0,
+    releaseUrl: alert?.releaseUrl || '',
+    checkedAt: lastUpdateCheckedAt || alert?.checkedAt || '',
+    canInstall: Boolean(alert?.hasUpdate && !alert?.updating),
+  };
+}
+
+function sendUpdateState() {
+  sendToUI('update:state', getUpdateStateSnapshot());
+  sendFloatingNotificationsData();
+}
+
+async function checkForGitUpdatesOnHome(options = {}) {
+  if (IS_SMOKE_TEST || IS_WILLBLOCK_TEST) return getUpdateStateSnapshot();
+  if (gitUpdateChecking || currentGitUpdateAlert?.updating) return getUpdateStateSnapshot();
+  const signedManifestUrl = app.isPackaged ? String(process.env.WILLSTREAM_UPDATE_MANIFEST_URL || '').trim() : '';
+  const signedPublicKey = app.isPackaged ? String(process.env.WILLSTREAM_UPDATE_PUBLIC_KEY || '').trim() : '';
+  const useReleaseCheck = Boolean(UPDATE_RELEASE_API_URL)
+    || process.env.WILLSTREAM_UPDATE_FORCE_RELEASE_CHECK === '1'
+    || (app.isPackaged && (!signedManifestUrl || !signedPublicKey));
   gitUpdateChecking = true;
+  sendUpdateState();
   try {
-    const res = await checkForGitUpdates(APP_ROOT, { startedSha: STARTED_GIT_HEAD_SHA });
-    if (!mainWindow || mainWindow.isDestroyed() || streamSlots.length > 0 || isSettingsOpen || isPickerOpen) {
-      return;
+    let res;
+    if (app.isPackaged && signedManifestUrl && signedPublicKey) {
+      res = await checkSignedReleaseUpdate({
+        manifestUrl: signedManifestUrl,
+        publicKeyPem: signedPublicKey,
+        currentVersion: app.getVersion(),
+      });
+      if (res?.hasUpdate) res.kind = 'signed';
+    } else if (useReleaseCheck) {
+      const latest = await fetchLatestReleaseUpdate({
+        owner: UPDATE_RELEASES_OWNER,
+        repo: UPDATE_RELEASES_REPO,
+        currentVersion: app.getVersion(),
+        platform: process.platform,
+        arch: process.arch,
+        token: UPDATE_RELEASE_TOKEN,
+        apiUrl: UPDATE_RELEASE_API_URL,
+      });
+      res = latest;
+      if (latest?.ok === false) lastUpdateCheckError = latest.error || 'Update check failed.';
+      else lastUpdateCheckError = '';
+    } else {
+      res = await checkForGitUpdates(APP_ROOT, { startedSha: STARTED_GIT_HEAD_SHA });
+      lastUpdateCheckError = res?.ok === false ? (res.error || 'Update check failed.') : '';
     }
+    lastUpdateCheckedAt = new Date().toISOString();
+    if (res && res.ok === false && res.error) lastUpdateCheckError = res.error;
     if (res && res.hasUpdate) {
-      currentGitUpdateAlert = res;
-      notifFocusState = { focusedKind: 'update', focusedButtonIndex: 0 };
+      const nextAlert = { ...res };
+      if (!nextAlert.kind) nextAlert.kind = app.isPackaged ? 'github-release' : 'git';
+      if (nextAlert.kind === 'git') {
+        nextAlert.latestMessage = nextAlert.latestMessage || 'New commits are available';
+      } else {
+        nextAlert.latestMessage = nextAlert.latestMessage
+          || nextAlert.releaseName
+          || `v${nextAlert.version || 'new'} is available`;
+        nextAlert.branch = nextAlert.branch || 'stable';
+        nextAlert.behindCount = nextAlert.behindCount || 1;
+      }
+      if (!currentGitUpdateAlert || currentGitUpdateAlert.version !== nextAlert.version || nextAlert.kind === 'git') {
+        notifFocusState = { focusedKind: 'update', focusedButtonIndex: 0 };
+      }
+      currentGitUpdateAlert = { ...currentGitUpdateAlert, ...nextAlert, updating: false, error: '' };
+      sendUpdateState();
       updateStreamBounds();
     } else if (currentGitUpdateAlert && !currentGitUpdateAlert.updating) {
       currentGitUpdateAlert = null;
+      sendUpdateState();
       updateStreamBounds();
+    } else {
+      sendUpdateState();
     }
+    return getUpdateStateSnapshot();
+  } catch (err) {
+    lastUpdateCheckError = err?.message || String(err);
+    sendUpdateState();
+    return getUpdateStateSnapshot();
   } finally {
     gitUpdateChecking = false;
+    sendUpdateState();
   }
+}
+
+async function applyReleaseUpdate(alert) {
+  const asset = alert?.asset;
+  if (!asset || (!asset.browserUrl && !asset.apiUrl)) {
+    return { ok: false, error: 'Release update asset metadata is missing.' };
+  }
+  const fallbackName = `WillStream-Desktop-${alert.version || 'update'}-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : '.bin'}`;
+  const safeName = path.basename(String(asset.name || fallbackName));
+  const dest = path.join(app.getPath('userData'), 'updates', safeName);
+  let lastSentAt = 0;
+  const downloaded = await downloadReleaseAsset({
+    asset,
+    destinationPath: dest,
+    token: UPDATE_RELEASE_TOKEN,
+    onProgress: (progress) => {
+      if (!currentGitUpdateAlert) return;
+      currentGitUpdateAlert = {
+        ...currentGitUpdateAlert,
+        updating: true,
+        progress: Math.max(0, Math.min(100, Number(progress?.percent) || 0)),
+      };
+      const now = Date.now();
+      if (now - lastSentAt >= 250 || progress?.percent === 100) {
+        lastSentAt = now;
+        sendUpdateState();
+        updateStreamBounds();
+      }
+    },
+  });
+  if (!downloaded.ok) return downloaded;
+  logger?.info('update.release_artifact_verified', {
+    version: alert.version,
+    bytes: downloaded.bytes,
+    sha256: downloaded.sha256,
+  });
+  return {
+    ok: true,
+    kind: 'github-release',
+    path: downloaded.path,
+    version: alert.version,
+    bytes: downloaded.bytes,
+  };
+}
+
+async function applySignedUpdate(alert) {
+  const publicKey = String(process.env.WILLSTREAM_UPDATE_PUBLIC_KEY || '').trim();
+  if (!publicKey || !alert?.manifest || !alert?.artifact) {
+    return { ok: false, error: 'Signed update feed is not configured.' };
+  }
+  // Re-verify the manifest before downloading anything.
+  const recheck = await checkSignedReleaseUpdate({
+    manifestUrl: String(process.env.WILLSTREAM_UPDATE_MANIFEST_URL || '').trim(),
+    publicKeyPem: publicKey,
+    currentVersion: '0.0.0',
+  });
+  if (!recheck.ok || !recheck.manifest || recheck.manifest.version !== alert.manifest.version) {
+    return { ok: false, error: recheck.error || 'Update manifest changed or failed verification.' };
+  }
+  const artifact = (recheck.manifest.artifacts || []).find((item) => (
+    item.sha256 === alert.artifact.sha256 && item.platform === alert.artifact.platform
+  ));
+  if (!artifact) return { ok: false, error: 'Signed update artifact is no longer listed.' };
+  const ext = path.extname(new URL(artifact.url).pathname) || '.bin';
+  const dest = path.join(app.getPath('userData'), 'updates', `WillStream-${recheck.manifest.version}${ext}`);
+  const downloaded = await downloadVerifiedArtifact({ artifact, destinationPath: dest });
+  if (!downloaded.ok) return downloaded;
+  logger?.info('update.signed_artifact_verified', {
+    version: recheck.manifest.version,
+    bytes: downloaded.bytes,
+    sha256: downloaded.sha256,
+  });
+  return { ok: true, path: downloaded.path, version: recheck.manifest.version, bytes: downloaded.bytes };
 }
 
 function sendFloatingNotificationsData() {
@@ -1758,6 +2552,9 @@ async function switchBufferingFallbackStream() {
     label: next.shortTitle || (focused ? focused.label : '') || '',
     keepFallbackQueue: true,
     probeMeta: {
+      manifestUrl: next.manifestUrl || '',
+      manifestHeaders: next.manifestHeaders || null,
+      kind: next.kind || '',
       bitrateBps: next.bitrateBps || 0,
       width: next.width || 0,
       height: next.height || 0,
@@ -1785,35 +2582,69 @@ async function handleNotificationAction(payload) {
   if (kind === 'update') {
     if (action === 'dismiss') {
       currentGitUpdateAlert = null;
+      sendUpdateState();
       updateStreamBounds();
       return { ok: true };
     }
     if (action === 'update' && currentGitUpdateAlert && !currentGitUpdateAlert.updating) {
       const targetBranch = payload?.branch || currentGitUpdateAlert.branch || 'main';
+      const updateKind = currentGitUpdateAlert.kind || (app.isPackaged ? 'github-release' : 'git');
+      const signed = updateKind === 'signed';
+      const release = updateKind === 'github-release' || updateKind === 'release';
       currentGitUpdateAlert = {
         ...currentGitUpdateAlert,
         updating: true,
+        progress: 0,
         error: '',
       };
+      sendUpdateState();
       updateStreamBounds();
-      const res = await applyGitUpdate(APP_ROOT, targetBranch);
+      const res = release
+        ? await applyReleaseUpdate(currentGitUpdateAlert)
+        : signed
+          ? await applySignedUpdate(currentGitUpdateAlert)
+          : await applyGitUpdate(APP_ROOT, targetBranch);
       if (!res?.ok) {
         currentGitUpdateAlert = {
           ...currentGitUpdateAlert,
           updating: false,
+          progress: 0,
           error: res?.error || 'Update failed.',
         };
         notifFocusState = { focusedKind: 'update', focusedButtonIndex: 0 };
+        sendUpdateState();
         updateStreamBounds();
         return { ok: false, error: currentGitUpdateAlert.error };
       }
+      const updatedVersion = res.version || currentGitUpdateAlert.version || '';
       currentGitUpdateAlert = null;
+      sendUpdateState();
       updateStreamBounds();
+      if (release) {
+        if (res.path) {
+          try {
+            const child = spawn(res.path, [], { detached: true, stdio: 'ignore' });
+            child.unref();
+          } catch (err) {
+            logger?.warn('update.release_launch_failed', { error: err?.message || String(err) });
+            const openError = await shell.openPath(res.path);
+            if (openError) shell.showItemInFolder(res.path);
+          }
+        }
+        setTimeout(() => {
+          app.exit(0);
+        }, 650);
+        return { ok: true, version: updatedVersion };
+      }
+      if (res.path) {
+        const openError = await shell.openPath(res.path);
+        if (openError) shell.showItemInFolder(res.path);
+      }
       setTimeout(() => {
         app.relaunch();
         app.exit(0);
-      }, 300);
-      return { ok: true };
+      }, 500);
+      return { ok: true, version: updatedVersion };
     }
     return { ok: false };
   }
@@ -1913,18 +2744,10 @@ async function toggleFocusedVideoPlayPause() {
 
 function cycleFocusedStreamSlot(delta) {
   if (streamSlots.length < 2) return;
-  const curIdx = Math.max(0, streamSlots.findIndex((s) => s.id === focusedSlotId));
-  const nextIdx = (curIdx + delta + streamSlots.length) % streamSlots.length;
-  const nextSlot = streamSlots[nextIdx];
+  const nextId = cycleFocusId(streamSlots, focusedSlotId, delta);
+  const nextSlot = streamSlots.find((slot) => slot.id === nextId);
   if (!nextSlot) return;
-  focusedSlotId = nextSlot.id;
-  for (const s of streamSlots) {
-    s.isMuted = s.id !== nextSlot.id;
-  }
-  syncAudioMuteState();
-  updateStreamBounds();
-  sendChatOverlayData(nextSlot);
-  sendToUI('stream:status', getStreamSnapshot());
+  setFocusedSlot(nextSlot, { soloAudio: true });
 }
 
 async function handleRemoteCommand(action) {
@@ -2166,7 +2989,7 @@ function startChatMonitor() {
   chatMonitorTimer = setInterval(async () => {
     if (chatScanning) return;
     const cfg = presetStore ? presetStore.getSettings() : {};
-    if (!cfg.chatOverlayEnabled || isSettingsOpen || isPickerOpen) return;
+    if (!cfg.chatOverlayEnabled || isSettingsOpen || isPickerOpen || isStreamLoadingOpen) return;
 
     const targetSlot = getFocusedSlot();
     if (!targetSlot || !targetSlot.active) return;
@@ -2207,7 +3030,13 @@ function startChatMonitor() {
 
 function destroySlotView(slot) {
   if (!slot) return;
+  if (slot.directProxySessionId) {
+    serverRuntime?.getProxyManager().deleteSession(slot.directProxySessionId);
+    slot.directProxySessionId = '';
+  }
   destroySlotChatWatcher(slot);
+  cancelViewBoundsAnimation(slot, 'view');
+  cancelViewBoundsAnimation(slot, 'overlay');
   if (slot.overlayView) {
     try {
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -2283,16 +3112,22 @@ function createStreamSlot(slotId) {
     stripFrameRestrictions: false,
     adblockEnabled: true,
     autoPlayClick: true,
+    sport: '',
     willblockEligible: false,
     adBlocked: false,
     adConsecutiveHits: 0,
+    adConsecutiveGames: 0,
     lastReading: null,
     manualAdActive: false,
     gamePiPActive: false,
+    returningFromAdPip: false,
+    streamPipMode: 'full',
     adConfidence: 0,
     willblockOverride: false,
     adVideoUrl: '',
     overlayVisible: false,
+    _lastBounds_view: null,
+    _lastBounds_overlay: null,
     loadedAt: 0,
     chatWin: null,
     chatSourceLoaded: '',
@@ -2305,10 +3140,20 @@ function createStreamSlot(slotId) {
     isMuted: false,
     loading: false,
     error: '',
+    diagnosticFailures: [],
+    playbackAttemptId: 0,
+    noVideoDiagnosticSent: false,
+    directProxySessionId: '',
+    directPlayback: false,
   };
 
   wc.setWebRTCIPHandlingPolicy(getWebRtcPolicy(presetStore.getSettings().proxy));
   attachShortcuts(wc);
+  wc.on('focus', () => {
+    if (!slot.active || focusedSlotId === slot.id) return;
+    if (isSettingsOpen || isPickerOpen || isStreamLoadingOpen) return;
+    setFocusedSlot(slot, { soloAudio: true });
+  });
 
   wc.setWindowOpenHandler(({ url }) => {
     const settings = presetStore.getSettings();
@@ -2357,10 +3202,16 @@ function createStreamSlot(slotId) {
     sendToUI('stream:status', getStreamSnapshot());
     triggerCosmeticShieldAllFrames(slot);
     triggerAutoPlayAllFrames(slot);
-    if (slot.active && !slot.bitrateBps) {
+    if (slot.active && (!slot.bitrateBps || !slot.videoWidth || !slot.videoHeight)) {
       const targetSnapshotUrl = slot.url;
       setTimeout(async () => {
-        if (!slot.active || slot.url !== targetSnapshotUrl || slot.bitrateBps > 0 || !slot.view || slot.view.webContents.isDestroyed()) {
+        if (
+          !slot.active ||
+          slot.url !== targetSnapshotUrl ||
+          (slot.bitrateBps > 0 && slot.videoWidth > 0 && slot.videoHeight > 0) ||
+          !slot.view ||
+          slot.view.webContents.isDestroyed()
+        ) {
           return;
         }
         const stats = await sampleVideoStatsAcrossFrames(wc, 1400).catch(() => null);
@@ -2371,7 +3222,7 @@ function createStreamSlot(slotId) {
           slot.bitrateLabel = formatBitrate(stats.measuredBps);
           changed = true;
         }
-        if (stats.width && stats.height && !slot.videoWidth) {
+        if (stats.width && stats.height && (!slot.videoWidth || !slot.videoHeight)) {
           slot.videoWidth = stats.width;
           slot.videoHeight = stats.height;
           changed = true;
@@ -2381,6 +3232,125 @@ function createStreamSlot(slotId) {
         }
       }, 2500);
     }
+    const attemptId = slot.playbackAttemptId;
+    const attemptUrl = slot.url;
+    let earlyBlockTimer = null;
+    let earlyBlockBusy = false;
+    const checkEarlyBlocked = async () => {
+      if (earlyBlockBusy) return;
+      if (
+        !slot.active ||
+        slot.playbackAttemptId !== attemptId ||
+        slot.url !== attemptUrl ||
+        slot.directPlayback ||
+        slot.noVideoDiagnosticSent ||
+        slot.error ||
+        !slot.view ||
+        slot.view.webContents.isDestroyed()
+      ) {
+        if (earlyBlockTimer) {
+          clearInterval(earlyBlockTimer);
+          earlyBlockTimer = null;
+        }
+        return;
+      }
+      earlyBlockBusy = true;
+      try {
+        const blockedMessage = await inspectPlayerBlockMessage(slot.view.webContents);
+        if (!blockedMessage) return;
+        if (earlyBlockTimer) {
+          clearInterval(earlyBlockTimer);
+          earlyBlockTimer = null;
+        }
+        slot.noVideoDiagnosticSent = true;
+        slot.loading = false;
+        streamHistory?.record(slot.url, { failure: 1 });
+        recentFinderResults.clear();
+        const diagnostic = sanitizeDiagnostic({
+          schemaVersion: 1,
+          runId: createDiagnosticRunId(),
+          platform: process.platform,
+          app: 'WillStream Desktop',
+          stage: 'desktop-playback',
+          outcome: 'player-blocked',
+          at: new Date().toISOString(),
+          slotId: slot.id,
+          label: slot.label,
+          url: attemptUrl,
+          elapsedSinceLoadMs: Date.now() - slot.loadedAt,
+          blockedMessage,
+        });
+        appendStreamDiagnostic(app.getPath('userData'), diagnostic).catch(() => {});
+        sendToUI('stream:diagnostic', diagnostic);
+        if (getFocusedSlot() === slot && fallbackQueue.getCurrent()?.embedUrl === slot.url && fallbackQueue.peekNext()) {
+          switchBufferingFallbackStream().catch(() => {});
+        } else {
+          slot.error = 'This source blocked playback in the embedded player.';
+          sendToUI('stream:status', getStreamSnapshot());
+        }
+      } finally {
+        earlyBlockBusy = false;
+      }
+    };
+    earlyBlockTimer = setInterval(checkEarlyBlocked, 1500);
+    setTimeout(() => {
+      if (earlyBlockTimer) {
+        clearInterval(earlyBlockTimer);
+        earlyBlockTimer = null;
+      }
+    }, 9500);
+    setTimeout(async () => {
+      if (
+        !slot.active ||
+        slot.playbackAttemptId !== attemptId ||
+        slot.url !== attemptUrl ||
+        slot.noVideoDiagnosticSent ||
+        slot.error ||
+        !slot.view ||
+        slot.view.webContents.isDestroyed()
+      ) return;
+      const frames = await inspectProbeFrames(slot.view.webContents).catch(() => []);
+      if (!slot.active || slot.playbackAttemptId !== attemptId || slot.url !== attemptUrl) return;
+      const videos = frames.flatMap((frame) => frame.videos || []);
+      const blockedMessage = await inspectPlayerBlockMessage(slot.view.webContents);
+      if (videos.some((video) => Number(video.readyState) >= 2) && !blockedMessage) return;
+      if (blockedMessage && wc.isDevToolsOpened() && !slot.blockedReloadAttempted) {
+        slot.blockedReloadAttempted = true;
+        wc.closeDevTools();
+        wc.reload();
+        return;
+      }
+      slot.noVideoDiagnosticSent = true;
+      if (videos.length > 0 || blockedMessage) {
+        streamHistory?.record(slot.url, { failure: 1, bufferedMs: Date.now() - slot.loadedAt });
+        recentFinderResults.clear();
+      }
+      if (blockedMessage) {
+        slot.error = 'This source blocked playback in the embedded player.';
+        sendToUI('stream:status', getStreamSnapshot());
+      }
+      const diagnostic = sanitizeDiagnostic({
+        schemaVersion: 1,
+        runId: createDiagnosticRunId(),
+        platform: process.platform,
+        app: 'WillStream Desktop',
+        stage: 'desktop-playback',
+        outcome: blockedMessage ? 'player-blocked' : videos.length > 0 ? 'video-not-ready-after-load' : 'no-video-element-observed-after-load',
+        at: new Date().toISOString(),
+        slotId: slot.id,
+        label: slot.label,
+        url: attemptUrl,
+        elapsedSinceLoadMs: Date.now() - slot.loadedAt,
+        videoCount: videos.length,
+        blockedMessage,
+        frames,
+      });
+      appendStreamDiagnostic(app.getPath('userData'), diagnostic).catch(() => {});
+      sendToUI('stream:diagnostic', diagnostic);
+      if ((blockedMessage || (videos.length > 0 && presetStore.getSettings().bufferingFallbackPrompt !== false)) && getFocusedSlot() === slot && fallbackQueue.getCurrent()?.embedUrl === slot.url && fallbackQueue.peekNext()) {
+        switchBufferingFallbackStream().catch(() => {});
+      }
+    }, 9000);
   });
 
   wc.on('did-frame-finish-load', () => {
@@ -2389,16 +3359,20 @@ function createStreamSlot(slotId) {
   });
 
   wc.on('page-title-updated', (_event, title) => {
+    if (slot.directPlayback && title === 'WillStream Player Error') {
+      slot.error = 'Direct stream failed. Try another source.';
+      slot.loading = false;
+      streamHistory?.record(slot.url, { failure: 1 });
+      sendToUI('stream:status', getStreamSnapshot());
+      if (getFocusedSlot() === slot && fallbackQueue.peekNext()) {
+        switchBufferingFallbackStream().catch(() => {});
+      }
+      return;
+    }
     if (title && !title.startsWith('127.0.0.1')) {
       slot.title = title;
-      if (!slot.league && !slot.willblockEligible) {
-        slot.willblockEligible = isNbaBroadcast({
-          league: slot.league,
-          gameId: slot.gameId,
-          keywords: slot.keywords,
-          label: slot.label,
-          title: slot.title,
-        });
+      if (!slot.sport) {
+        refreshSlotWillblockEligibility(slot, presetStore.getSettings());
       }
       sendToUI('stream:status', getStreamSnapshot());
     }
@@ -2409,6 +3383,27 @@ function createStreamSlot(slotId) {
     if (isMainFrame) {
       slot.loading = false;
       slot.error = `Load failed (${errorCode}): ${errorDescription || validatedURL}`;
+      if (slot.active) {
+        streamHistory?.record(slot.url, { failure: 1 });
+        recentFinderResults.clear();
+      }
+      const diagnostic = sanitizeDiagnostic({
+        schemaVersion: 1,
+        runId: createDiagnosticRunId(),
+        platform: process.platform,
+        app: 'WillStream Desktop',
+        stage: 'desktop-playback',
+        outcome: 'main-frame-load-failed',
+        at: new Date().toISOString(),
+        slotId: slot.id,
+        label: slot.label,
+        url: validatedURL || slot.url,
+        errorCode,
+        errorDescription,
+      });
+      slot.diagnosticFailures.push(diagnostic);
+      appendStreamDiagnostic(app.getPath('userData'), diagnostic).catch(() => {});
+      sendToUI('stream:diagnostic', diagnostic);
       sendToUI('stream:status', getStreamSnapshot());
     }
   });
@@ -2489,6 +3484,10 @@ function createWindow() {
     }
     streamSlots = [];
     focusedSlotId = null;
+    isPickerOpen = false;
+    sideDrawerWidth = 0;
+    layoutMode = 'grid';
+    isStreamLoadingOpen = false;
     mainWindow = null;
   });
 }
@@ -2501,6 +3500,7 @@ async function stopAllStreams() {
   focusedSlotId = null;
   isPickerOpen = false;
   sideDrawerWidth = 0;
+  layoutMode = 'grid';
   stopBufferMonitor();
   stopWillblockMonitor();
   stopChatMonitor();
@@ -2523,6 +3523,9 @@ async function loadStreamIntoView(payload) {
   const parsedUrl = new URL(parsed.url);
 
   let slot = null;
+  let createdNewSlot = false;
+  let previousFocusedSlotId = focusedSlotId;
+  let previousMuteStates = null;
   if (payload.slotId) {
     slot = streamSlots.find((s) => s.id === payload.slotId) || null;
   }
@@ -2531,8 +3534,10 @@ async function loadStreamIntoView(payload) {
     if (streamSlots.length >= MAX_STREAM_SLOTS) {
       throw new Error(`Maximum ${MAX_STREAM_SLOTS} simultaneous streams reached.`);
     }
+    previousMuteStates = new Map(streamSlots.map((s) => [s.id, Boolean(s.isMuted)]));
     slot = createStreamSlot(`slot-${nextSlotNum++}`);
     streamSlots.push(slot);
+    createdNewSlot = true;
     // Solo audio onto newly added stream so multiple games don't clash
     for (const s of streamSlots) {
       s.isMuted = s.id !== slot.id;
@@ -2548,8 +3553,10 @@ async function loadStreamIntoView(payload) {
     } else {
       slot = createStreamSlot(`slot-${nextSlotNum++}`);
       streamSlots.push(slot);
+      createdNewSlot = true;
     }
     slot.isMuted = false;
+    layoutMode = 'grid';
   }
 
   focusedSlotId = slot.id;
@@ -2557,34 +3564,41 @@ async function loadStreamIntoView(payload) {
   sideDrawerWidth = 0;
 
   slot.active = true;
-  slot.league = payload.league ? String(payload.league).toLowerCase() : '';
-  slot.gameId = payload.gameId ? String(payload.gameId) : '';
-  slot.keywords = payload.keywords ? String(payload.keywords) : '';
+  slot.playbackAttemptId = (slot.playbackAttemptId || 0) + 1;
+  slot.noVideoDiagnosticSent = false;
+  slot.league = payload.league ? String(payload.league).toLowerCase() : (payload.keepFallbackQueue ? slot.league || '' : '');
+  slot.gameId = payload.gameId ? String(payload.gameId) : (payload.keepFallbackQueue ? slot.gameId || '' : '');
+  slot.keywords = payload.keywords ? String(payload.keywords) : (payload.keepFallbackQueue ? slot.keywords || '' : '');
   slot.sourcePageUrl = payload.sourcePageUrl ? String(payload.sourcePageUrl) : '';
   slot.chatMessages = [];
   slot.chatSeenKeys = new Set();
   destroySlotChatWatcher(slot);
   slot.input = (payload.input || '').trim();
   slot.url = parsed.url;
+  slot.lastHistoryPosition = null;
   slot.hostname = parsedUrl.hostname.toLowerCase();
   const cleanHost = parsedUrl.hostname.replace(/^www\./i, '').toLowerCase();
   slot.label = (payload.label || cleanHost || parsed.title).trim();
   slot.title = parsed.title;
-  slot.willblockEligible = isNbaBroadcast({
-    league: slot.league,
-    gameId: slot.gameId,
-    keywords: slot.keywords,
-    label: slot.label,
-    title: slot.title,
-  });
+  slot.sport = '';
+  slot.willblockEligible = false;
+  refreshSlotWillblockEligibility(slot, presetStore.getSettings());
   slot.adBlocked = false;
   slot.adConsecutiveHits = 0;
+  slot.adConsecutiveGames = 0;
   slot.lastReading = null;
   slot.manualAdActive = false;
   slot.gamePiPActive = false;
+  slot.returningFromAdPip = false;
+  slot.streamPipMode = 'full';
+  cancelViewBoundsAnimation(slot, 'view');
+  cancelViewBoundsAnimation(slot, 'overlay');
+  slot._lastBounds_view = null;
+  slot._lastBounds_overlay = null;
   slot.adConfidence = 0;
   slot.willblockOverride = false;
   slot.loadedAt = 0;
+  slot.blockedReloadAttempted = false;
   slot.allow = parsed.allow;
   slot.referer = normalizeHeaderUrl(payload.referer);
   slot.origin = normalizeHeaderUrl(payload.origin, { originOnly: true });
@@ -2612,6 +3626,11 @@ async function loadStreamIntoView(payload) {
   slot.videoHeight = probeMeta.height || 0;
   slot.error = '';
   slot.loading = true;
+  if (slot.directProxySessionId) {
+    serverRuntime?.getProxyManager().deleteSession(slot.directProxySessionId);
+    slot.directProxySessionId = '';
+  }
+  slot.directPlayback = false;
 
   if (streamSlots.length === 1) {
     blockedCount = 0;
@@ -2630,40 +3649,112 @@ async function loadStreamIntoView(payload) {
   startChatMonitor();
   updateStreamBounds();
 
-  if (slot.wrapInIframe) {
-    const embedUrl = embedServer.setTarget(
-      {
-        url: slot.url,
-        allow: slot.allow,
-        title: slot.title,
-      },
-      slot.id
-    );
-    await slot.view.webContents.loadURL(embedUrl);
-  } else {
-    const loadOpts = {};
-    if (/^https?:\/\//i.test(slot.referer)) {
-      loadOpts.httpReferrer = slot.referer;
+  const manifestUrl = String(probeMeta.manifestUrl || '');
+  const canPlayHls = /^https?:\/\//i.test(manifestUrl) && probeMeta.kind !== 'embed-verified' &&
+    (probeMeta.kind === 'hls-master' || probeMeta.kind === 'hls-media' || probeMeta.kind === 'manifest-page-blocked' || /\.m3u8(?:\?|$)/i.test(manifestUrl));
+  try {
+    const apiRuntime = serverRuntime?.getApiRuntimeStatus() || { running: false, port: 0 };
+    if (canPlayHls && apiRuntime.running && apiRuntime.port) {
+      const manager = serverRuntime.getProxyManager();
+      const headers = probeMeta.manifestHeaders || {};
+      const proxySession = manager.createSession({
+        manifestUrl,
+        referer: headers.referer || slot.referer || slot.url,
+        origin: headers.origin || '',
+        title: slot.label,
+        league: slot.league,
+        gameId: slot.gameId,
+      });
+      slot.directProxySessionId = proxySession.id;
+      slot.directPlayback = true;
+      const proxyPath = manager.buildProxyPath(proxySession.id, manifestUrl, serverRuntime.getApiServer()?.token || '');
+      const proxyUrl = `http://127.0.0.1:${apiRuntime.port}${proxyPath}`;
+      await slot.view.webContents.loadFile(path.join(__dirname, '../renderer/direct-player.html'), {
+        query: { src: proxyUrl },
+      });
+    } else if (slot.wrapInIframe) {
+      const embedUrl = embedServer.setTarget(
+        {
+          url: slot.url,
+          allow: slot.allow,
+          title: slot.title,
+        },
+        slot.id
+      );
+      await slot.view.webContents.loadURL(embedUrl);
+    } else {
+      const loadOpts = {};
+      if (/^https?:\/\//i.test(slot.referer)) {
+        loadOpts.httpReferrer = slot.referer;
+      }
+      await slot.view.webContents.loadURL(slot.url, loadOpts);
     }
-    await slot.view.webContents.loadURL(slot.url, loadOpts);
+  } catch (err) {
+    const message = err?.message || String(err);
+    slot.loading = false;
+    slot.error = `Could not load stream: ${message}`;
+    const shouldRollbackAppend = createdNewSlot && streamSlots.length > 1 && streamSlots.includes(slot);
+    if (shouldRollbackAppend) {
+      const idx = streamSlots.indexOf(slot);
+      streamSlots.splice(idx, 1);
+      destroySlotView(slot);
+      if (previousFocusedSlotId && streamSlots.some((s) => s.id === previousFocusedSlotId)) {
+        focusedSlotId = previousFocusedSlotId;
+      } else {
+        focusedSlotId = streamSlots[0]?.id || null;
+      }
+      if (previousMuteStates) {
+        for (const s of streamSlots) {
+          if (previousMuteStates.has(s.id)) s.isMuted = previousMuteStates.get(s.id);
+        }
+      }
+      if (streamSlots.length === 1) layoutMode = 'grid';
+      syncAudioMuteState();
+      updateStreamBounds();
+      sendChatOverlayData(getFocusedSlot());
+      sendToUI('stream:status', getStreamSnapshot());
+      evaluateClutchAlertsFromCache();
+    } else {
+      syncAudioMuteState();
+      updateStreamBounds();
+      sendToUI('stream:status', getStreamSnapshot());
+    }
+    throw err;
   }
 
   return getStreamSnapshot();
 }
 
-async function extractIframesWithBrowser(pageUrl, referer) {
+async function extractIframesWithBrowser(pageUrl, referer, options = {}) {
+  const fastMode = Boolean(options.fastMode);
   const initialHost = new URL(pageUrl).hostname.toLowerCase();
+  const diagnostics = {
+    method: 'hidden-browser-dom',
+    pageUrl,
+    startedAt: new Date().toISOString(),
+    mode: fastMode ? 'fast' : 'full',
+    blockedRequests: [],
+    failedLoads: [],
+    observed: { iframeCount: 0, childFrameCount: 0, directPlayer: false },
+  };
   const extractorPartition = `willstream-extractor-${Date.now()}`;
   const extractorSession = session.fromPartition(extractorPartition, { cache: false });
+  blockAutomaticDownloads(extractorSession);
   const chromeUa = cleanUserAgent(extractorSession.getUserAgent());
   if (chromeUa) {
     extractorSession.setUserAgent(chromeUa);
   }
   const proxySettings = presetStore.getSettings().proxy;
   await applyProxyToSession(extractorSession, proxySettings, false);
+  extractorSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: forceCleanUserAgentHeader({ ...details.requestHeaders }, chromeUa) });
+  });
 
   extractorSession.webRequest.onBeforeRequest((details, callback) => {
     if (adBlocker && adBlocker.evaluate(details.url).blocked) {
+      if (diagnostics.blockedRequests.length < 60) {
+        diagnostics.blockedRequests.push({ url: details.url, resourceType: details.resourceType || 'other', reason: 'adblock' });
+      }
       callback({ cancel: true });
       return;
     }
@@ -2671,10 +3762,16 @@ async function extractIframesWithBrowser(pageUrl, referer) {
       try {
         const host = new URL(details.url).hostname.toLowerCase();
         if (!isSameSiteFamily(host, initialHost)) {
+          if (diagnostics.blockedRequests.length < 60) {
+            diagnostics.blockedRequests.push({ url: details.url, resourceType: 'mainFrame', reason: 'off-site-navigation' });
+          }
           callback({ cancel: true });
           return;
         }
       } catch {
+        if (diagnostics.blockedRequests.length < 60) {
+          diagnostics.blockedRequests.push({ url: details.url, resourceType: 'mainFrame', reason: 'invalid-navigation-url' });
+        }
         callback({ cancel: true });
         return;
       }
@@ -2698,11 +3795,21 @@ async function extractIframesWithBrowser(pageUrl, referer) {
   wc.setAudioMuted(true);
   wc.setWebRTCIPHandlingPolicy(getWebRtcPolicy(proxySettings));
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (diagnostics.failedLoads.length < 30) {
+      diagnostics.failedLoads.push({ errorCode, errorDescription, url: validatedURL, isMainFrame: Boolean(isMainFrame) });
+    }
+  });
 
   const guardTopNav = (event, targetUrl) => {
     try {
       const host = new URL(targetUrl).hostname.toLowerCase();
-      if (!isSameSiteFamily(host, initialHost) || (adBlocker && adBlocker.evaluate(targetUrl).blocked)) {
+      const offSite = !isSameSiteFamily(host, initialHost);
+      const blockedByList = Boolean(adBlocker && adBlocker.evaluate(targetUrl).blocked);
+      if (offSite || blockedByList) {
+        if (diagnostics.blockedRequests.length < 60) {
+          diagnostics.blockedRequests.push({ url: targetUrl, resourceType: 'mainFrame', reason: offSite ? 'off-site-navigation' : 'adblock-navigation' });
+        }
         event.preventDefault();
       }
     } catch {
@@ -2731,7 +3838,10 @@ async function extractIframesWithBrowser(pageUrl, referer) {
       id: el.id || '',
       className: typeof el.className === 'string' ? el.className : '',
     }));
-    return { url: window.location.href, htmlSample: html.slice(0, 60000), iframes };
+    const playerLinks = Array.from(document.querySelectorAll('a.stream-link, a.watch-link, a.player-link')).map(el => ({
+      rawSrc: el.href || '', title: el.getAttribute('aria-label') || el.textContent || '', className: el.className || '',
+    }));
+    return { url: window.location.href, htmlSample: html.slice(0, 60000), iframes, playerLinks };
   })()`;
 
   try {
@@ -2740,36 +3850,65 @@ async function extractIframesWithBrowser(pageUrl, referer) {
       loadOpts.httpReferrer = referer;
     }
 
-    await Promise.race([
-      wc.loadURL(pageUrl, loadOpts).catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 7500)),
+    const loadResult = await Promise.race([
+      wc.loadURL(pageUrl, loadOpts)
+        .then(() => ({ state: 'loaded' }))
+        .catch((err) => ({ state: 'failed', error: err?.message || String(err) })),
+      new Promise((resolve) => setTimeout(() => resolve({ state: 'timeout' }), fastMode ? 3500 : 7500)),
     ]);
+    diagnostics.load = { ...loadResult, finalUrl: wc.getURL() || pageUrl };
 
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const pollAttempts = fastMode ? 4 : 8;
+    for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
       if (extractorWin.isDestroyed()) break;
       const snapshot = await wc.executeJavaScript(inspectDomScript).catch(() => null);
       const childFrameItems = (wc.mainFrame ? wc.mainFrame.frames : [])
         .map((f) => ({ rawSrc: f.url || '' }))
         .filter((f) => f.rawSrc && f.rawSrc !== 'about:blank');
 
+      diagnostics.observed = {
+        iframeCount: Math.max(diagnostics.observed.iframeCount, snapshot?.iframes?.length || 0),
+        childFrameCount: Math.max(diagnostics.observed.childFrameCount, childFrameItems.length),
+        directPlayer: Boolean(diagnostics.observed.directPlayer || (snapshot && /<video\b|<source\b/i.test(snapshot.htmlSample || ''))),
+      };
+
       if (snapshot || childFrameItems.length > 0) {
         if (snapshot) {
           const gate = detectAntiBotGate(snapshot.htmlSample);
           if (gate) {
-            return { sourceUrl: snapshot.url || pageUrl, candidates: [], detectedGate: gate };
+            return {
+              sourceUrl: snapshot.url || pageUrl,
+              candidates: [],
+              detectedGate: gate,
+              diagnostics: { ...diagnostics, outcome: 'anti-bot-gate' },
+            };
           }
         }
         const merged = [...(snapshot ? snapshot.iframes || [] : []), ...childFrameItems];
         const baseUrl = (snapshot && snapshot.url) || wc.getURL() || pageUrl;
         const candidates = rankIframeCandidates(merged, baseUrl, adBlocker);
         if (candidates.length > 0) {
-          return { sourceUrl: baseUrl, candidates, detectedGate: null };
+          return { sourceUrl: baseUrl, candidates, detectedGate: null, diagnostics: { ...diagnostics, outcome: 'iframe-candidates-found' } };
+        }
+        const playerLinks = rankIframeCandidates(snapshot?.playerLinks || [], baseUrl, adBlocker).slice(0, 12);
+        if (playerLinks.length > 0) {
+          return { sourceUrl: baseUrl, candidates: playerLinks, detectedGate: null, diagnostics: { ...diagnostics, outcome: 'player-links-found' } };
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, fastMode ? 250 : 500));
     }
 
-    return { sourceUrl: wc.getURL() || pageUrl, candidates: [], detectedGate: null };
+    return {
+      sourceUrl: wc.getURL() || pageUrl,
+      candidates: [],
+      detectedGate: null,
+      diagnostics: {
+        ...diagnostics,
+        outcome: diagnostics.observed.iframeCount > 0 || diagnostics.observed.childFrameCount > 0
+          ? 'iframe-observed-but-filtered'
+          : 'no-iframe-observed',
+      },
+    };
   } finally {
     if (!extractorWin.isDestroyed()) {
       extractorWin.destroy();
@@ -2807,17 +3946,27 @@ async function handleExtractIframes(payload) {
 
   const referer = normalizeHeaderUrl(payload && payload.referer ? payload.referer : '');
   const streamSession = session.fromPartition(STREAM_PARTITION);
+  const fastMode = Boolean(payload?.fastMode);
   const staticResult = await fetchAndExtractIframes(pageUrl, {
     referer,
     adBlocker,
+    timeoutMs: fastMode ? 3500 : undefined,
     fetchImpl: (url, init) => streamSession.fetch(url, init),
   });
+  const staticDiagnostics = {
+    method: 'static-html',
+    pageUrl,
+    sourceUrl: staticResult.sourceUrl || pageUrl,
+    httpStatus: staticResult.status || null,
+    iframeCandidateCount: staticResult.candidates?.length || 0,
+    hasDirectPlayer: Boolean(staticResult.hasDirectPlayer),
+  };
 
   if (staticResult.blockedRedirect) {
-    return { ok: false, error: staticResult.blockedRedirect };
+    return { ok: false, error: staticResult.blockedRedirect, diagnostics: { ...staticDiagnostics, outcome: 'redirect-blocked' } };
   }
   if (staticResult.detectedGate) {
-    return { ok: false, error: staticResult.detectedGate };
+    return { ok: false, error: staticResult.detectedGate, diagnostics: { ...staticDiagnostics, outcome: 'anti-bot-gate' } };
   }
   if (staticResult.candidates.length > 0) {
     return {
@@ -2825,6 +3974,16 @@ async function handleExtractIframes(payload) {
       sourceUrl: staticResult.sourceUrl,
       suggestedReferer: staticResult.sourceUrl,
       candidates: assignShortStreamNames(staticResult.candidates, staticResult.sourceUrl),
+      diagnostics: { ...staticDiagnostics, outcome: 'iframe-candidates-found' },
+    };
+  }
+  if (staticResult.playerLinks?.length > 0) {
+    return {
+      ok: true,
+      sourceUrl: staticResult.sourceUrl,
+      suggestedReferer: staticResult.sourceUrl,
+      candidates: assignShortStreamNames(staticResult.playerLinks, staticResult.sourceUrl),
+      diagnostics: { ...staticDiagnostics, outcome: 'player-links-found' },
     };
   }
   if (payload && payload.skipIfDirectPlayer && staticResult.hasDirectPlayer) {
@@ -2834,13 +3993,27 @@ async function handleExtractIframes(payload) {
       sourceUrl: staticResult.sourceUrl,
       suggestedReferer: '',
       candidates: [],
+      diagnostics: { ...staticDiagnostics, outcome: 'direct-player-markers-found' },
+    };
+  }
+  if (payload?.skipBrowser) {
+    return {
+      ok: false,
+      error: staticResult.httpError
+        ? `No embeddable <iframe> found (${staticResult.httpError}).`
+        : 'No static iframe or player link found on that page.',
+      diagnostics: { ...staticDiagnostics, outcome: 'static-no-candidates', browserSkipped: true },
     };
   }
 
   // Fall back to hardened hidden browser inspect for JS-injected iframes
-  const browserResult = await extractIframesWithBrowser(pageUrl, referer);
+  const browserResult = await extractIframesWithBrowser(pageUrl, referer, { fastMode });
   if (browserResult.detectedGate) {
-    return { ok: false, error: browserResult.detectedGate };
+    return {
+      ok: false,
+      error: browserResult.detectedGate,
+      diagnostics: { static: staticDiagnostics, browser: browserResult.diagnostics },
+    };
   }
   if (browserResult.candidates.length === 0) {
     return {
@@ -2848,6 +4021,10 @@ async function handleExtractIframes(payload) {
       error: staticResult.httpError
         ? `No embeddable <iframe> found (${staticResult.httpError}).`
         : 'No embeddable <iframe> found on that page.',
+      diagnostics: {
+        static: { ...staticDiagnostics, error: staticResult.httpError || '' },
+        browser: browserResult.diagnostics,
+      },
     };
   }
 
@@ -2856,6 +4033,7 @@ async function handleExtractIframes(payload) {
     sourceUrl: browserResult.sourceUrl,
     suggestedReferer: browserResult.sourceUrl,
     candidates: assignShortStreamNames(browserResult.candidates, browserResult.sourceUrl),
+    diagnostics: { static: staticDiagnostics, browser: browserResult.diagnostics },
   };
 }
 
@@ -2871,11 +4049,30 @@ function isManifestUrlOrType(url, contentType = '') {
   );
 }
 
-async function probeEmbedWithBrowser(embedUrl, referer, index) {
+async function probeEmbedWithBrowser(embedUrl, referer, index, options = {}) {
+  const fastMode = Boolean(options.fastMode);
+  const signal = options.signal;
+  const cancelled = () => ({ ok: false, cancelled: true, kind: 'cancelled', bitrateBps: 0 });
+  if (signal?.aborted) return cancelled();
+  const aborted = new Promise(resolve => signal?.addEventListener('abort', () => resolve({ state: 'cancelled' }), { once: true }));
   const startedAt = Date.now();
   const initialHost = new URL(embedUrl).hostname.toLowerCase();
+  const trace = {
+    stage: 'embed-probe',
+    embedUrl,
+    startedAt: new Date(startedAt).toISOString(),
+    mode: fastMode ? 'fast' : 'full',
+    load: { state: 'starting' },
+    requestCounts: {},
+    blockedRequests: [],
+    failedRequests: [],
+    failedLoads: [],
+    manifests: [],
+    frames: [],
+  };
   const probePartition = `willstream-probe-${Date.now()}-${index}`;
   const probeSession = session.fromPartition(probePartition, { cache: false });
+  blockAutomaticDownloads(probeSession);
   const chromeUa = cleanUserAgent(probeSession.getUserAgent());
   if (chromeUa) {
     probeSession.setUserAgent(chromeUa);
@@ -2886,8 +4083,13 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
   const capturedManifests = [];
   const seenManifests = new Set();
   const manifestHeaders = new Map();
+  const manifestResponses = new Map();
+  let notifyManifest;
+  const firstManifest = new Promise(resolve => { notifyManifest = resolve; });
 
   probeSession.webRequest.onBeforeRequest((details, callback) => {
+    const resourceType = String(details.resourceType || 'other');
+    trace.requestCounts[resourceType] = (trace.requestCounts[resourceType] || 0) + 1;
     if (
       details.url !== embedUrl &&
       adBlocker &&
@@ -2896,6 +4098,9 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
         resourceType: details.resourceType,
       }).blocked
     ) {
+      if (trace.blockedRequests.length < 60) {
+        trace.blockedRequests.push({ url: details.url, resourceType, reason: 'adblock' });
+      }
       callback({ cancel: true });
       return;
     }
@@ -2913,11 +4118,13 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
       targetUrl: embedUrl,
       referrer: details.referrer,
     });
+    forceCleanUserAgentHeader(requestHeaders, chromeUa);
     if (isManifestUrlOrType(details.url)) {
       manifestHeaders.set(details.url, {
         referer: requestHeaders.Referer || requestHeaders.referer || '',
         origin: requestHeaders.Origin || requestHeaders.origin || '',
       });
+      notifyManifest({ state: 'manifest-observed' });
     }
     callback({ requestHeaders });
   });
@@ -2927,11 +4134,38 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
       ? details.responseHeaders['content-type'] || details.responseHeaders['Content-Type']
       : null;
     const ct = Array.isArray(ctHeader) ? ctHeader[0] : ctHeader || '';
-    if (isManifestUrlOrType(details.url, ct) && !seenManifests.has(details.url)) {
-      seenManifests.add(details.url);
-      capturedManifests.push(details.url);
+    if (isManifestUrlOrType(details.url, ct)) {
+      manifestResponses.set(details.url, {
+        statusCode: details.statusCode,
+        contentType: String(ct),
+      });
+      if (!seenManifests.has(details.url)) {
+        seenManifests.add(details.url);
+        capturedManifests.push(details.url);
+        notifyManifest({ state: 'manifest-observed' });
+      }
     }
     callback({ cancel: false });
+  });
+
+  probeSession.webRequest.onCompleted((details) => {
+    if (details.statusCode >= 400 && trace.failedRequests.length < 60) {
+      trace.failedRequests.push({
+        url: details.url,
+        resourceType: details.resourceType || 'other',
+        statusCode: details.statusCode,
+        reason: 'http-error',
+      });
+    }
+  });
+  probeSession.webRequest.onErrorOccurred((details) => {
+    if (trace.failedRequests.length < 60) {
+      trace.failedRequests.push({
+        url: details.url,
+        resourceType: details.resourceType || 'other',
+        error: details.error || 'request-failed',
+      });
+    }
   });
 
   const probeWin = new BrowserWindow({
@@ -2950,11 +4184,21 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
   wc.setAudioMuted(true);
   wc.setWebRTCIPHandlingPolicy(getWebRtcPolicy(settings.proxy));
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (trace.failedLoads.length < 30) {
+      trace.failedLoads.push({ errorCode, errorDescription, url: validatedURL, isMainFrame: Boolean(isMainFrame) });
+    }
+  });
 
   const guardTopNav = (event, targetUrl) => {
     try {
       const host = new URL(targetUrl).hostname.toLowerCase();
-      if (!isSameSiteFamily(host, initialHost) || (adBlocker && adBlocker.evaluate(targetUrl).blocked)) {
+      const offSite = !isSameSiteFamily(host, initialHost);
+      const blockedByList = Boolean(adBlocker && adBlocker.evaluate(targetUrl).blocked);
+      if (offSite || blockedByList) {
+        if (trace.blockedRequests.length < 60) {
+          trace.blockedRequests.push({ url: targetUrl, resourceType: 'mainFrame', reason: offSite ? 'off-site-navigation' : 'adblock-navigation' });
+        }
         event.preventDefault();
       }
     } catch {
@@ -2986,34 +4230,154 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
       loadOpts.httpReferrer = referer;
     }
 
-    await Promise.race([
-      wc.loadURL(embedUrl, loadOpts).catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 5000)),
+    const loadResult = await Promise.race([
+      wc.loadURL(embedUrl, loadOpts)
+        .then(() => ({ state: 'loaded' }))
+        .catch((err) => ({ state: 'failed', error: err?.message || String(err) })),
+      firstManifest,
+      aborted,
+      new Promise((resolve) => setTimeout(() => resolve({ state: 'timeout' }), fastMode ? 3000 : 5000)),
     ]);
+    if (signal?.aborted) return cancelled();
+    trace.load = { ...loadResult, finalUrl: wc.getURL() || embedUrl };
 
     const triedManifests = new Set();
     let bestMeasured = null;
+    let lastManifestError = '';
 
     // Poll up to ~7.5s for manifest requests (triggered by autoplay clicker)
-    for (let attempt = 0; attempt < 15; attempt += 1) {
+    const pollAttempts = fastMode ? 6 : 15;
+    const pollIntervalMs = fastMode ? 250 : 450;
+    const manifestTimeoutMs = fastMode ? 2500 : 5000;
+    const manifestLimit = fastMode ? 2 : Number.POSITIVE_INFINITY;
+    let emptyPollsAfterHardError = 0;
+    for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
+      if (signal?.aborted) return cancelled();
       if (probeWin.isDestroyed()) break;
+
+      const failureMessage = await inspectPlayerFailure(wc);
+      if (failureMessage) {
+        return {
+          ok: false,
+          bitrateBps: 0,
+          width: 0,
+          height: 0,
+          kind: 'player-error',
+          error: `Player reported an error: ${failureMessage.slice(0, 140)}`,
+          elapsedMs: Date.now() - startedAt,
+          diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-error', failureMessage }),
+        };
+      }
 
       for (const mUrl of capturedManifests) {
         if (triedManifests.has(mUrl)) continue;
+        if (triedManifests.size >= manifestLimit) break;
         triedManifests.add(mUrl);
         const hdr = manifestHeaders.get(mUrl) || {};
         const measured = await measureManifestBitrate(mUrl, {
           fetchImpl: (u, init) => probeSession.fetch(u, init),
           referer: hdr.referer || embedUrl,
           origin: hdr.origin || new URL(embedUrl).origin,
-          timeoutMs: 5000,
+          timeoutMs: manifestTimeoutMs,
+          signal,
         });
+        if (signal?.aborted) return cancelled();
+        const responseInfo = manifestResponses.get(mUrl) || {};
+        trace.manifests.push({
+          url: mUrl,
+          statusCode: measured.responseStatus || responseInfo.statusCode || null,
+          contentType: measured.contentType || responseInfo.contentType || '',
+          ok: Boolean(measured.ok),
+          kind: measured.kind || '',
+          error: measured.error || '',
+          bitrateBps: measured.bitrateBps || 0,
+        });
+        if (!measured.ok) lastManifestError = measured.error || measured.kind || 'Manifest probe failed';
         if (measured.ok && (!bestMeasured || measured.bitrateBps > bestMeasured.bitrateBps)) {
-          bestMeasured = measured;
+          bestMeasured = {
+            ...measured,
+            manifestHeaders: {
+              referer: hdr.referer || embedUrl,
+              origin: hdr.origin || new URL(embedUrl).origin,
+            },
+          };
         }
       }
 
       if (bestMeasured && bestMeasured.bitrateBps > 0) {
+        if (bestMeasured.kind === 'hls-media') {
+          const imageWrapped = /^image-/.test(String(bestMeasured.segmentWrapper || ''));
+          // Single-variant HLS playlists can be wrapped in image segments that
+          // a site's own player may reject. Give it a moment to report failure
+          // or prove playback before accepting the manifest as playable.
+          let siteVideoPlaying = false;
+          const settleUntil = Date.now() + 3000;
+          while (Date.now() < settleUntil) {
+            if (signal?.aborted) return cancelled();
+            const settleFailure = await inspectPlayerFailure(wc);
+            if (settleFailure) {
+              return {
+                ok: false,
+                bitrateBps: 0,
+                width: 0,
+                height: 0,
+                kind: 'player-error',
+                error: `Player reported an error: ${settleFailure.slice(0, 140)}`,
+                elapsedMs: Date.now() - startedAt,
+                diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-error', failureMessage: settleFailure }),
+              };
+            }
+            if (await hasPlayingVideoAcrossFrames(wc)) {
+              siteVideoPlaying = true;
+              break;
+            }
+            await Promise.race([aborted, new Promise((resolve) => setTimeout(resolve, 400))]);
+          }
+          if (signal?.aborted) return cancelled();
+          if (imageWrapped) {
+            if (siteVideoPlaying) {
+              return {
+                ...bestMeasured,
+                kind: 'embed-verified',
+                elapsedMs: Date.now() - startedAt,
+                diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'image-segments-site-player' }),
+              };
+            }
+            return {
+              ok: false,
+              bitrateBps: 0,
+              width: 0,
+              height: 0,
+              kind: 'player-error',
+              error: 'Stream segments use an image encoding the player cannot decode.',
+              elapsedMs: Date.now() - startedAt,
+              diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'unsupported-image-segments', segmentWrapper: bestMeasured.segmentWrapper }),
+            };
+          }
+        }
+        const failureMessage = await inspectPlayerFailure(wc);
+        if (failureMessage) {
+          return {
+            ok: false,
+            bitrateBps: 0,
+            width: 0,
+            height: 0,
+            kind: 'player-error',
+            error: `Player reported an error: ${failureMessage.slice(0, 140)}`,
+            elapsedMs: Date.now() - startedAt,
+            diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-error', failureMessage }),
+          };
+        }
+        const blockedMessage = await inspectPlayerBlockMessage(wc);
+        if (blockedMessage) {
+          return {
+            ...bestMeasured,
+            kind: 'manifest-page-blocked',
+            directPlayback: true,
+            elapsedMs: Date.now() - startedAt,
+            diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-blocked', blockedMessage }),
+          };
+        }
         if (!bestMeasured.width || !bestMeasured.height) {
           const dim = await sampleVideoStatsAcrossFrames(wc, 0);
           if (dim && dim.width && dim.height) {
@@ -3024,13 +4388,67 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
         return {
           ...bestMeasured,
           elapsedMs: Date.now() - startedAt,
+          diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'manifest-playable' }),
         };
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 450));
+      if (fastMode && triedManifests.size >= manifestLimit) break;
+
+      if (/^HTTP 4\d\d\b/.test(lastManifestError) && triedManifests.size >= capturedManifests.length) {
+        emptyPollsAfterHardError += 1;
+        if (emptyPollsAfterHardError >= 2) break;
+      } else {
+        emptyPollsAfterHardError = 0;
+      }
+
+      await Promise.race([aborted, new Promise((resolve) => setTimeout(resolve, pollIntervalMs))]);
     }
 
+    if (signal?.aborted) return cancelled();
     if (bestMeasured) {
+      if (/^image-/.test(String(bestMeasured.segmentWrapper || ''))) {
+        if (await hasPlayingVideoAcrossFrames(wc)) {
+          return {
+            ...bestMeasured,
+            kind: 'embed-verified',
+            elapsedMs: Date.now() - startedAt,
+            diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'image-segments-site-player' }),
+          };
+        }
+        return {
+          ok: false,
+          bitrateBps: 0,
+          width: 0,
+          height: 0,
+          kind: 'player-error',
+          error: 'Stream segments use an image encoding the player cannot decode.',
+          elapsedMs: Date.now() - startedAt,
+          diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'unsupported-image-segments', segmentWrapper: bestMeasured.segmentWrapper }),
+        };
+      }
+      const failureMessage = await inspectPlayerFailure(wc);
+      if (failureMessage) {
+        return {
+          ok: false,
+          bitrateBps: 0,
+          width: 0,
+          height: 0,
+          kind: 'player-error',
+          error: `Player reported an error: ${failureMessage.slice(0, 140)}`,
+          elapsedMs: Date.now() - startedAt,
+          diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-error', failureMessage }),
+        };
+      }
+      const blockedMessage = await inspectPlayerBlockMessage(wc);
+      if (blockedMessage) {
+        return {
+          ...bestMeasured,
+          kind: 'manifest-page-blocked',
+          directPlayback: true,
+          elapsedMs: Date.now() - startedAt,
+          diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-blocked', blockedMessage }),
+        };
+      }
       const liveStats = await sampleVideoStatsAcrossFrames(wc, bestMeasured.bitrateBps > 0 ? 0 : 1200);
       if (liveStats) {
         if (!bestMeasured.bitrateBps && liveStats.measuredBps > 0) {
@@ -3045,11 +4463,12 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
       return {
         ...bestMeasured,
         elapsedMs: Date.now() - startedAt,
+        diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'manifest-playable' }),
       };
     }
 
     // Fallback: inspect <video> resolution & live decoded byte rate across frames
-    const bestVideo = await sampleVideoStatsAcrossFrames(wc, 1300);
+    const bestVideo = fastMode ? null : await sampleVideoStatsAcrossFrames(wc, 1300);
 
     if (bestVideo) {
       return {
@@ -3060,8 +4479,54 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
         kind: 'video-dom',
         estimated: bestVideo.measuredBps > 0,
         elapsedMs: Date.now() - startedAt,
+        diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'video-element-playable' }),
       };
     }
+
+    // Desktop can render an extracted embed directly. Let playback monitoring
+    // confirm it instead of rejecting a loaded page that hides its manifest.
+    const failureMessage = await inspectPlayerFailure(wc);
+    if (failureMessage) {
+      return {
+        ok: false,
+        bitrateBps: 0,
+        width: 0,
+        height: 0,
+        kind: 'player-error',
+        error: `Player reported an error: ${failureMessage.slice(0, 140)}`,
+        elapsedMs: Date.now() - startedAt,
+        diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-error', failureMessage }),
+      };
+    }
+    const blockedMessage = await inspectPlayerBlockMessage(wc);
+    if (blockedMessage) {
+      return {
+        ok: false,
+        bitrateBps: 0,
+        width: 0,
+        height: 0,
+        kind: 'player-blocked',
+        error: 'Site blocked playback in the embedded player (developer tools warning)',
+        elapsedMs: Date.now() - startedAt,
+        diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'player-blocked', blockedMessage }),
+      };
+    }
+    if (options.allowEmbedFallback && loadResult.state === 'loaded') {
+      return {
+        ok: true,
+        bitrateBps: 0,
+        width: 0,
+        height: 0,
+        kind: 'embed-unverified',
+        elapsedMs: Date.now() - startedAt,
+        diagnostics: sanitizeDiagnostic({ ...trace, outcome: 'embed-ready-for-playback' }),
+      };
+    }
+    trace.frames = await inspectProbeFrames(wc);
+    trace.lastManifestError = lastManifestError;
+    trace.outcome = capturedManifests.length === 0
+      ? 'no-manifest-request-observed'
+      : (lastManifestError ? 'manifest-validation-failed' : 'no-ready-video-element');
 
     return {
       ok: false,
@@ -3069,11 +4534,19 @@ async function probeEmbedWithBrowser(embedUrl, referer, index) {
       width: 0,
       height: 0,
       kind: 'no-stream',
-      error: 'No playable HLS/DASH or video stream detected',
+      error: lastManifestError
+        ? `Manifest validation failed: ${lastManifestError}`
+        : 'No playable HLS/DASH or video stream detected',
       elapsedMs: Date.now() - startedAt,
+      diagnostics: sanitizeDiagnostic(trace),
     };
   } finally {
     if (!probeWin.isDestroyed()) {
+      try {
+        probeWin.webContents.stop();
+      } catch {
+        // The probe may already have stopped or closed its renderer.
+      }
       probeWin.destroy();
     }
     probeSession.clearStorageData().catch(() => {});
@@ -3226,16 +4699,21 @@ async function handleProbeBestStream(payload) {
   };
 }
 
-async function scrapeSiteWithBrowser(siteUrl, keywords) {
+async function scrapeSiteWithBrowser(siteUrl, keywords, options = {}) {
+  const fastMode = Boolean(options.fastMode);
   const initialHost = new URL(siteUrl).hostname.toLowerCase();
   const scraperPartition = `willstream-scraper-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const scraperSession = session.fromPartition(scraperPartition, { cache: false });
+  blockAutomaticDownloads(scraperSession);
   const chromeUa = cleanUserAgent(scraperSession.getUserAgent());
   if (chromeUa) {
     scraperSession.setUserAgent(chromeUa);
   }
   const proxySettings = presetStore.getSettings().proxy;
   await applyProxyToSession(scraperSession, proxySettings, false).catch(() => {});
+  scraperSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    callback({ requestHeaders: forceCleanUserAgentHeader({ ...details.requestHeaders }, chromeUa) });
+  });
 
   scraperSession.webRequest.onBeforeRequest((details, callback) => {
     if (adBlocker && adBlocker.evaluate(details.url).blocked) {
@@ -3320,10 +4798,11 @@ async function scrapeSiteWithBrowser(siteUrl, keywords) {
   try {
     await Promise.race([
       wc.loadURL(siteUrl).catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, 7500)),
+      new Promise((resolve) => setTimeout(resolve, fastMode ? 3500 : 7500)),
     ]);
 
-    for (let attempt = 0; attempt < 7; attempt += 1) {
+    const pollAttempts = fastMode ? 4 : 7;
+    for (let attempt = 0; attempt < pollAttempts; attempt += 1) {
       if (scraperWin.isDestroyed()) break;
       const snapshot = await wc.executeJavaScript(scrapeDomScript).catch(() => null);
       if (snapshot) {
@@ -3336,7 +4815,7 @@ async function scrapeSiteWithBrowser(siteUrl, keywords) {
           return { siteUrl: snapshot.url || siteUrl, matches, detectedGate: null };
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, fastMode ? 250 : 500));
     }
 
     return { siteUrl: wc.getURL() || siteUrl, matches: [], detectedGate: null };
@@ -3348,16 +4827,42 @@ async function scrapeSiteWithBrowser(siteUrl, keywords) {
   }
 }
 
-async function handleFinderSearchAndProbe(payload) {
+function getProviderRegistry() {
+  if (providerRegistry) return providerRegistry;
+  const health = new ProviderHealth({
+    filePath: path.join(app.getPath('userData'), 'provider-health.json'),
+  });
+  providerRegistry = new ProviderRegistry({ health });
+  for (const provider of createDefaultProviders({
+    isSports4u,
+    searchSports4uEvents,
+    fetchAndScrapeSite,
+    searchJsonStreamCatalog,
+    scrapeSiteWithBrowser,
+    withDiscoverySlot,
+    adBlocker,
+  })) {
+    providerRegistry.register(provider);
+  }
+  return providerRegistry;
+}
+
+async function handleFinderSearchAndProbeInternal(payload) {
+  const diagnostics = payload?._diagnostics;
   const rawKeywords = (payload && payload.keywords ? payload.keywords : '').trim();
-  const keywords = parseKeywords(rawKeywords);
+  const fastMode = Boolean(payload?.fastMode);
+  const finderPrefetch = payload?._finderPrefetch && typeof payload._finderPrefetch === 'object'
+    ? payload._finderPrefetch
+    : null;
+  const groups = Array.isArray(payload.matchGroups) ? payload.matchGroups.map(group => Array.isArray(group) ? group.map(k => String(k).trim().toLowerCase()).filter(Boolean) : []).filter(g => g.length) : [];
+  const keywords = [...new Set([...parseKeywords(rawKeywords), ...groups.flat()])];
   if (keywords.length === 0) {
     return { ok: false, error: 'Please enter at least one keyword to search for.' };
   }
 
   presetStore.updateSettings({ finderKeywords: rawKeywords });
 
-  const allSources = sourceFileStore.listSources();
+  const allSources = availableSources();
   let targetSources = Array.isArray(payload.siteIds) && payload.siteIds.length > 0
     ? allSources.filter((s) => payload.siteIds.includes(s.id))
     : allSources.filter((s) => s.enabled !== false);
@@ -3385,71 +4890,100 @@ async function handleFinderSearchAndProbe(payload) {
   if (targetSources.length === 0) {
     return { ok: false, error: 'Add and enable at least one source website in Site Finder first.' };
   }
-
-  const streamSession = session.fromPartition(STREAM_PARTITION);
-  const siteErrors = [];
-  const allMatches = [];
-  let sitesCompleted = 0;
-
-  sendToUI('finder:progress', {
-    stage: 'scraping',
-    message: `Scraping 0/${targetSources.length} site(s)...`,
+  diagnostics?.events.push({
+    stage: 'finder-attempt',
+    mode: fastMode ? 'fast' : 'full',
+    targetSiteCount: targetSources.length,
   });
 
-  // 1. Scrape enabled source websites (concurrency 3)
-  let nextSiteIdx = 0;
-  async function siteWorker() {
-    while (nextSiteIdx < targetSources.length) {
-      const site = targetSources[nextSiteIdx];
-      nextSiteIdx += 1;
-      try {
-        const staticRes = await fetchAndScrapeSite(site.url, keywords, {
-          adBlocker,
-          fetchImpl: (u, init) => streamSession.fetch(u, init),
-        });
-        if (staticRes.blockedRedirect || staticRes.detectedGate) {
-          siteErrors.push(`${site.name}: ${staticRes.blockedRedirect || staticRes.detectedGate}`);
-        } else if (staticRes.matches.length > 0) {
-          for (const m of staticRes.matches) {
-            allMatches.push({ ...m, siteName: site.name });
+  const streamSession = session.fromPartition(STREAM_PARTITION);
+  const siteErrors = Array.isArray(finderPrefetch?.siteErrors) ? [...finderPrefetch.siteErrors] : [];
+  const allMatches = Array.isArray(finderPrefetch?.allMatches) ? [...finderPrefetch.allMatches] : [];
+  let sitesCompleted = 0;
+  const prefetchedSiteNames = new Set(
+    allMatches
+      .filter((match) => Number(match.score) >= 100)
+      .map((match) => match.siteName)
+      .filter(Boolean),
+  );
+  const sitesToSearch = finderPrefetch
+    ? targetSources.filter((site) => !prefetchedSiteNames.has(site.name))
+    : targetSources;
+
+  if (sitesToSearch.length > 0) {
+    if (!payload._background) sendToUI('finder:progress', {
+      stage: 'scraping',
+      message: `Scraping 0/${sitesToSearch.length} site(s)...`,
+    });
+
+    let nextSiteIdx = 0;
+    async function siteWorker() {
+      while (nextSiteIdx < sitesToSearch.length) {
+        const site = sitesToSearch[nextSiteIdx];
+        nextSiteIdx += 1;
+        try {
+          const providerResult = await getProviderRegistry().searchSite(site, keywords, {
+            streamSession,
+            fastMode,
+            batch: Boolean(payload._batch),
+          });
+          for (const outcome of providerResult.outcomes || []) {
+            diagnostics?.events.push({
+              ...outcome,
+              provider: providerResult.provider || '',
+            });
           }
-        } else {
-          const browserRes = await scrapeSiteWithBrowser(site.url, keywords);
-          if (browserRes.detectedGate) {
-            siteErrors.push(`${site.name}: ${browserRes.detectedGate}`);
-          } else {
-            for (const m of browserRes.matches) {
-              allMatches.push({ ...m, siteName: site.name });
-            }
+          if (providerResult.detectedGate) {
+            siteErrors.push(`${site.name}: ${providerResult.detectedGate}`);
           }
+          if (providerResult.blockedRedirect) {
+            siteErrors.push(`${site.name}: ${providerResult.blockedRedirect}`);
+          }
+          for (const message of providerResult.siteErrors || []) {
+            siteErrors.push(message);
+          }
+          for (const match of providerResult.matches || []) {
+            allMatches.push({ ...match, siteName: site.name });
+          }
+        } catch (err) {
+          siteErrors.push(`${site.name}: ${err.message || String(err)}`);
+          diagnostics?.events.push({ stage: 'site-search', site: site.name, outcome: 'request-failed', error: err.message || String(err) });
+        } finally {
+          sitesCompleted += 1;
+          if (!payload._background) sendToUI('finder:progress', {
+            stage: 'scraping',
+            message: `Scraped ${sitesCompleted}/${sitesToSearch.length} site(s)...`,
+          });
         }
-      } catch (err) {
-        siteErrors.push(`${site.name}: ${err.message || String(err)}`);
-      } finally {
-        sitesCompleted += 1;
-        sendToUI('finder:progress', {
-          stage: 'scraping',
-          message: `Scraped ${sitesCompleted}/${targetSources.length} site(s)...`,
-        });
       }
     }
+
+    await Promise.all(Array.from({ length: Math.min(discoveryConcurrency(), sitesToSearch.length) }, () => siteWorker()));
   }
-
-  await Promise.all(Array.from({ length: Math.min(3, targetSources.length) }, () => siteWorker()));
-
   // Deduplicate matched page URLs across sites
   const matchedPagesMap = new Map();
   for (const m of allMatches) {
+    if (groups.length && !groups.every(group => group.some(k => m.matchedKeywords?.includes(k)))) continue;
     const prev = matchedPagesMap.get(m.url);
     if (!prev || m.score > prev.score) {
       matchedPagesMap.set(m.url, m);
     }
   }
-  const matchedPages = Array.from(matchedPagesMap.values())
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 8);
-
+  const rankedPages = Array.from(matchedPagesMap.values()).sort((a, b) => b.score - a.score);
+  const matchedPages = [];
+  const pagesPerSite = new Map();
+  for (const page of rankedPages) {
+    const site = page.siteName || page.sourceUrl || '';
+    const count = pagesPerSite.get(site) || 0;
+    if (count >= 2) continue;
+    matchedPages.push(page);
+    pagesPerSite.set(site, count + 1);
+    const pageLimit = fastMode ? Math.max(4, targetSources.length * 2) : 12;
+    if (matchedPages.length >= pageLimit) break;
+  }
   if (matchedPages.length === 0) {
+    diagnostics?.events.push({ stage: 'matching', outcome: 'no-matches', siteCount: targetSources.length, siteErrors });
+    if (fastMode && !payload._batch) return handleFinderSearchAndProbeInternal({ ...payload, fastMode: false, _diagnostics: diagnostics });
     return {
       ok: false,
       sitesSearched: targetSources.length,
@@ -3462,14 +4996,17 @@ async function handleFinderSearchAndProbe(payload) {
     };
   }
 
-  // 2. Assemble ALL iframes across all matched pages
-  sendToUI('finder:progress', {
+  // 2. Assemble iframes across matched pages
+  if (!payload._background) sendToUI('finder:progress', {
     stage: 'extracting',
     message: `Extracting iframes from ${matchedPages.length} matched link(s)...`,
   });
 
   const assembledTargets = [];
   const seenEmbedUrls = new Set();
+  const extractedPages = new Map(
+    Array.isArray(finderPrefetch?.extractedPages) ? finderPrefetch.extractedPages : [],
+  );
 
   let nextPageIdx = 0;
   async function extractWorker() {
@@ -3477,10 +5014,40 @@ async function handleFinderSearchAndProbe(payload) {
       const page = matchedPages[nextPageIdx];
       nextPageIdx += 1;
       try {
-        const extracted = await handleExtractIframes({
-          input: page.url,
-          skipIfDirectPlayer: true,
-        });
+        let extracted = extractedPages.get(page.url);
+        if (page.embedUrl) {
+          if (!seenEmbedUrls.has(page.embedUrl)) {
+            seenEmbedUrls.add(page.embedUrl);
+            assembledTargets.push({
+              rawInput: page.url,
+              embedUrl: page.embedUrl,
+              referer: page.url,
+              title: page.title,
+              siteName: page.siteName,
+            });
+          }
+          diagnostics?.events.push({ stage: 'iframe-extraction', pageUrl: page.url, site: page.siteName, outcome: 'catalog-embed' });
+          continue;
+        }
+        if (!extracted) {
+          extracted = await withDiscoverySlot(() => handleExtractIframes({
+            input: page.url,
+            skipIfDirectPlayer: true,
+            fastMode,
+          }));
+          if (extracted.ok && ((extracted.candidates && extracted.candidates.length > 0) || extracted.directPlayer)) {
+            extractedPages.set(page.url, extracted);
+          }
+          diagnostics?.events.push({
+            stage: 'iframe-extraction',
+            pageUrl: page.url,
+            site: page.siteName,
+            outcome: extracted?.ok ? (extracted.directPlayer ? 'direct-player' : 'candidates-found') : 'no-candidates',
+            candidateCount: extracted?.candidates?.length || 0,
+            error: extracted?.error || '',
+            detail: extracted?.diagnostics || null,
+          });
+        }
         if (extracted.ok && extracted.candidates && extracted.candidates.length > 0) {
           for (const cand of extracted.candidates) {
             if (seenEmbedUrls.has(cand.url)) continue;
@@ -3503,27 +5070,68 @@ async function handleFinderSearchAndProbe(payload) {
             siteName: page.siteName,
           });
         }
-      } catch {
-        // Ignore individual page extraction failure
+      } catch (err) {
+        diagnostics?.events.push({
+          stage: 'iframe-extraction',
+          pageUrl: page.url,
+          site: page.siteName,
+          outcome: 'request-failed',
+          error: err?.message || String(err),
+        });
       }
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(3, matchedPages.length) }, () => extractWorker()));
-
-  const targetsToProbe = assembledTargets.slice(0, 12);
+  await Promise.all(
+    Array.from({ length: Math.min(discoveryConcurrency(), matchedPages.length) }, () => extractWorker())
+  );
+  const targetLimit = fastMode && !payload._background ? 6 : 12;
+  const targetsToProbe = [];
+  const selectedTargets = new Set();
+  const selectedSites = new Set();
+  for (const target of assembledTargets) {
+    if (targetsToProbe.length >= targetLimit) break;
+    if (selectedSites.has(target.siteName)) continue;
+    targetsToProbe.push(target);
+    selectedTargets.add(target.embedUrl);
+    selectedSites.add(target.siteName);
+  }
+  for (const target of assembledTargets) {
+    if (targetsToProbe.length >= targetLimit) break;
+    if (selectedTargets.has(target.embedUrl)) continue;
+    targetsToProbe.push(target);
+    selectedTargets.add(target.embedUrl);
+  }
   if (targetsToProbe.length === 0) {
+    if (fastMode && !payload._batch) {
+      return handleFinderSearchAndProbeInternal({
+        ...payload,
+        fastMode: false,
+        _finderPrefetch: {
+          siteErrors,
+          allMatches,
+          extractedPages: Array.from(extractedPages.entries()),
+        },
+        _diagnostics: diagnostics,
+      });
+    }
     return {
       ok: false,
       sitesSearched: targetSources.length,
       matchedPagesCount: matchedPages.length,
       siteErrors,
+      _finderPrefetch: {
+        siteIds: targetSources.map((site) => site.id),
+        siteErrors,
+        allMatches,
+        extractedPages: Array.from(extractedPages.entries()),
+      },
       error: `Found ${matchedPages.length} matching link(s), but none contained an extractable <iframe> stream.`,
     };
   }
 
   // 3. Probe all assembled iframes for bitrate
-  sendToUI('finder:progress', {
+  if (!payload._background) sendToUI('finder:progress', {
     stage: 'probing',
     message: `Probing bitrates 0/${targetsToProbe.length}...`,
   });
@@ -3537,7 +5145,29 @@ async function handleFinderSearchAndProbe(payload) {
       const idx = nextTargetIdx;
       nextTargetIdx += 1;
       const target = targetsToProbe[idx];
-      const measured = await probeEmbedWithBrowser(target.embedUrl, target.referer, idx);
+      let measured;
+      try {
+        measured = await withDiscoverySlot(() => probeEmbedWithBrowser(target.embedUrl, target.referer, idx, {
+          fastMode,
+          allowEmbedFallback: !payload.requireManifest,
+        }));
+      } catch (err) {
+        measured = {
+          ok: false,
+          bitrateBps: 0,
+          width: 0,
+          height: 0,
+          kind: 'probe-error',
+          error: err?.message || String(err),
+          diagnostics: {
+            stage: 'embed-probe',
+            outcome: 'probe-threw',
+            embedUrl: target.embedUrl,
+            error: err?.message || String(err),
+          },
+        };
+      }
+      if (measured.cancelled) continue;
       probeResults[idx] = {
         index: idx,
         rawInput: target.rawInput,
@@ -3548,27 +5178,61 @@ async function handleFinderSearchAndProbe(payload) {
         ...measured,
         bitrateLabel: formatBitrate(measured.bitrateBps),
       };
+      // A loaded embed is a playback attempt; only actual playback telemetry
+      // can confirm that it deserves a successful stability observation.
+      if (measured.kind !== 'embed-unverified') {
+        const observation = measured.ok ? { success: 1, latencyMs: measured.elapsedMs } : { failure: 1 };
+        streamHistory?.record(target.embedUrl, observation);
+        if (hostKey(target.rawInput) !== hostKey(target.embedUrl)) {
+          streamHistory?.record(target.rawInput, observation);
+        }
+      }
+      if (streamHistory) {
+        probeResults[idx].stability = Math.round(streamHistory.stability(target.embedUrl) * 100);
+        probeResults[idx].selectionScore = streamHistory.candidateScore(probeResults[idx]);
+      }
+      diagnostics?.events.push({
+        stage: 'embed-probe',
+        pageUrl: target.rawInput,
+        embedUrl: target.embedUrl,
+        site: target.siteName,
+        outcome: measured.ok ? 'playable' : 'failed',
+        error: measured.error || '',
+        elapsedMs: measured.elapsedMs || 0,
+        detail: measured.diagnostics || null,
+      });
       probedCount += 1;
-      sendToUI('finder:progress', {
+      if (!payload._background) sendToUI('finder:progress', {
         stage: 'probing',
         message: `Probing bitrates ${probedCount}/${targetsToProbe.length}...`,
       });
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(3, targetsToProbe.length) }, () => probeWorker()));
-
-  const bestRaw = pickBestBitrateResult(probeResults);
-  const sorted = [...probeResults].sort((a, b) => {
+  await Promise.all(Array.from({ length: Math.min(discoveryConcurrency(), targetsToProbe.length) }, () => probeWorker()));
+  const sorted = probeResults.filter(Boolean).sort((a, b) => {
     if (Boolean(a.ok) !== Boolean(b.ok)) return a.ok ? -1 : 1;
-    const bwDiff = (b.bitrateBps || 0) - (a.bitrateBps || 0);
+    const bwDiff = streamHistory ? streamHistory.candidateScore(b) - streamHistory.candidateScore(a) : (b.bitrateBps || 0) - (a.bitrateBps || 0);
     if (bwDiff !== 0) return bwDiff;
     return (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0);
   });
   const namedResults = assignShortStreamNames(sorted);
-  const best = bestRaw ? namedResults.find((r) => r.index === bestRaw.index) || namedResults[0] : null;
+  const best = namedResults.find(r => r.ok && (!payload.requireManifest || r.manifestUrl)) || null;
 
-  fallbackQueue.setCandidates(namedResults, best ? best.embedUrl : '');
+  if (fastMode && !payload._batch && !(best && best.ok)) {
+    return handleFinderSearchAndProbeInternal({
+      ...payload,
+      fastMode: false,
+      _finderPrefetch: {
+        siteErrors,
+        allMatches,
+        extractedPages: Array.from(extractedPages.entries()),
+      },
+      _diagnostics: diagnostics,
+    });
+  }
+
+  if (!payload._background) fallbackQueue.setCandidates(namedResults, best ? best.embedUrl : '');
 
   return {
     ok: Boolean(best && best.ok),
@@ -3581,7 +5245,94 @@ async function handleFinderSearchAndProbe(payload) {
   };
 }
 
+async function handleFinderSearchAndProbe(payload = {}) {
+  latestFinderRunId += 1;
+  const inherited = payload?._diagnostics;
+  const diagnostics = inherited || {
+    schemaVersion: 1,
+    runId: createDiagnosticRunId(),
+    platform: process.platform,
+    app: 'WillStream Desktop',
+    startedAt: new Date().toISOString(),
+    keywords: String(payload?.keywords || ''),
+    mode: payload?.fastMode ? 'fast' : 'full',
+    events: [],
+  };
+  try {
+    if (sportsCatalog?.data.enabled && availableSources().filter(s => s.enabled !== false).length === 0) {
+      await sportsCatalog.refresh().catch(() => {});
+    }
+    const input = { ...payload, _diagnostics: diagnostics };
+    let result;
+    if (!payload.sites?.length && !payload.siteIds?.length && !inherited) {
+      const sources = availableSources().filter(s => s.enabled !== false);
+      const sourceOrder = new Map(sources.map((source, index) => [source.id, index]));
+      const providerHealth = getProviderRegistry().health;
+      const sourcePriority = source => (streamHistory?.sourceScore(source.url) || 0) * 0.15
+        + providerHealth.score(source.id || source.url) * 0.12
+        + (1 - (sourceOrder.get(source.id) || 0) / Math.max(1, sources.length)) * 0.73
+        + (String(payload.league || '').startsWith('ncaa') && isSports4u(source.url) ? 1 : 0);
+      const ranked = sources.sort((a, b) => sourcePriority(b) - sourcePriority(a));
+      const key = JSON.stringify([payload.keywords, payload.matchGroups, Boolean(payload.requireManifest), ranked.map(s => s.id).sort()]);
+      const cached = recentFinderResults.get(key);
+      const searched = new Set();
+      const cacheTtlMs = cached?.searchedIds?.length >= ranked.length ? 120000 : 20000;
+      if (cached && Date.now() - cached.at < cacheTtlMs) {
+        if (cached.failureRevision !== streamHistory?.failureRevision) {
+          const reranked = [...cached.result.results].sort((a, b) => streamHistory.candidateScore(b) - streamHistory.candidateScore(a));
+          cached.result = { ...cached.result, results: reranked, best: reranked.find(candidate => candidate.ok && (!payload.requireManifest || candidate.manifestUrl)) || cached.result.best };
+          cached.failureRevision = streamHistory?.failureRevision;
+        }
+        result = cached.result;
+        diagnostics.events.push({ stage: 'recent-result', elapsedMs: 0 });
+        fallbackQueue.setCandidates(result.results, result.best.embedUrl);
+      } else {
+        const allSiteIds = ranked.map(s => s.id);
+        result = await handleFinderSearchAndProbeInternal({
+          ...input,
+          siteIds: allSiteIds,
+          fastMode: payload.fastMode !== undefined ? Boolean(payload.fastMode) : true,
+        });
+        result.sitesSearched = result.sitesSearched || ranked.length;
+        result.sourceCount = ranked.length;
+        if (!result.ok) diagnostics.events.push({ stage: 'finder-search-exhausted', sitesSearched: result.sitesSearched, availableSiteCount: ranked.length });
+        if (result.ok) {
+          if (recentFinderResults.size >= 30) recentFinderResults.delete(recentFinderResults.keys().next().value);
+          recentFinderResults.set(key, { at: Date.now(), failureRevision: streamHistory?.failureRevision, result, searchedIds: allSiteIds });
+        }
+      }
+    } else {
+      result = await handleFinderSearchAndProbeInternal(input);
+    }
+    diagnostics.completedAt = new Date().toISOString();
+    diagnostics.ok = Boolean(result?.ok);
+    diagnostics.error = result?.error || '';
+    diagnostics.siteErrors = result?.siteErrors || [];
+    const safeReport = sanitizeDiagnostic(diagnostics);
+    if (!inherited && !result?.ok) {
+      await appendStreamDiagnostic(app.getPath('userData'), safeReport).catch((err) => {
+        console.warn('Could not save stream diagnostics:', err?.message || String(err));
+      });
+    }
+    return { ...result, diagnostics: safeReport };
+  } catch (err) {
+    diagnostics.completedAt = new Date().toISOString();
+    diagnostics.ok = false;
+    diagnostics.error = err?.message || String(err);
+    const safeReport = sanitizeDiagnostic(diagnostics);
+    if (!inherited) {
+      await appendStreamDiagnostic(app.getPath('userData'), safeReport).catch(() => {});
+    }
+    return { ok: false, error: diagnostics.error, diagnostics: safeReport };
+  }
+}
+
 function listLoadingIcons() {
+  try {
+    if (presetStore?.getSettings()?.disableLoadingSpinnerPictures) return [];
+  } catch {
+    // Ignore settings access errors and fall through to the asset list.
+  }
   const dir = path.join(__dirname, '../../loading_icons');
   try {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -3597,7 +5348,8 @@ function registerIpc() {
   ipcMain.handle('app:get-state', () => ({
     settings: presetStore.getSettings(),
     presets: presetStore.listPresets(),
-    sources: sourceFileStore.listSources(),
+    sources: availableSources(),
+    automaticSources: sportsCatalog?.data.enabled !== false,
     sourcesFilePath: sourceFileStore.filePath,
     stream: getStreamSnapshot(),
     windowState: getWindowStateSnapshot(),
@@ -3605,8 +5357,12 @@ function registerIpc() {
     blockedLog,
     loadedDomains: getLoadedDomainsSnapshot(),
     filterListStatus: filterListStore.getStatus(),
-    apiStatus: apiRuntimeStatus,
+    apiStatus: getApiRuntimeStatus(),
+    tvServerStatus: getTvServerStatusSnapshot(),
+    webAppStatus: getWebAppStatusSnapshot(),
     platform: process.platform,
+    appVersion: app.getVersion(),
+    updateState: getUpdateStateSnapshot(),
     loadingIcons: listLoadingIcons(),
     menuMusicUrl: menuMusicPath ? pathToFileURL(menuMusicPath).href : '',
     willblock: {
@@ -3614,11 +5370,30 @@ function registerIpc() {
       overlayUrl: willblockAssets.overlayPath ? pathToFileURL(willblockAssets.overlayPath).href : '',
       musicUrl: willblockAssets.musicPath ? pathToFileURL(willblockAssets.musicPath).href : '',
       videoCount: listWillblockVideos(APP_ROOT).length,
+      sports: BROADCAST_SPORTS,
+      sportModels: Object.fromEntries(SPORT_DEFINITIONS.map((def) => {
+        const modelPath = willblockAssets.models?.[def.id] || '';
+        return [def.id, {
+          ready: Boolean(modelPath),
+          specific: Boolean(modelPath && (def.id === 'basketball' || modelPath !== willblockAssets.modelPath)),
+          file: modelPath ? path.basename(modelPath) : '',
+        }];
+      })),
       trainingStats: getWillblockTrainingStats(getWillblockTrainingRoot()),
+      trainingStatsBySport: Object.fromEntries(
+        BROADCAST_SPORTS.map((sport) => [sport.id, getWillblockTrainingStats(getWillblockTrainingRoot(), sport.id)])
+      ),
+      modelRegistry: getModelRegistryStatus(APP_ROOT),
+      telemetry: modelTelemetry ? modelTelemetry.snapshot() : null,
     },
   }));
 
+  ipcMain.handle('app:get-logs', (_event, limit) => logger ? logger.readRecent(limit) : []);
+  ipcMain.handle('app:get-performance', () => samplePerformanceBudget('manual'));
+
   ipcMain.handle('stream:load', async (_event, payload) => {
+    const valid = validateIpcPayload(IPC_CHANNELS.STREAM_LOAD, payload);
+    if (!valid.ok) return { ok: false, error: valid.error };
     try {
       return { ok: true, stream: await loadStreamIntoView(payload || {}) };
     } catch (err) {
@@ -3650,9 +5425,14 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('finder:cancel', () => {
+    latestFinderRunId += 1;
+    return { ok: true };
+  });
+
   ipcMain.handle('scoreboard:get', async (_event, payload) => {
     try {
-      const league = payload && payload.league === 'nfl' ? 'nfl' : 'nba';
+      const league = String(payload?.league || 'nba');
       const forceRefresh = Boolean(payload && payload.forceRefresh);
       const data = await getScoreboard(undefined, league, { forceRefresh });
       return { ok: true, ...data };
@@ -3664,23 +5444,31 @@ function registerIpc() {
   ipcMain.handle('sources:save', (_event, source) => {
     try {
       const saved = sourceFileStore.saveSource(source || {});
-      return { ok: true, saved, sources: sourceFileStore.listSources() };
+      return { ok: true, saved, sources: availableSources() };
     } catch (err) {
       return { ok: false, error: err.message || String(err) };
     }
   });
 
   ipcMain.handle('sources:toggle', (_event, { id, enabled }) => {
-    const toggled = sourceFileStore.toggleSource(id, enabled);
-    return { toggled, sources: sourceFileStore.listSources() };
+    const auto = availableSources().find(s => s.id === id && s.automatic);
+    const toggled = auto ? sourceFileStore.saveSource({ ...auto, enabled }) : sourceFileStore.toggleSource(id, enabled);
+    return { toggled, sources: availableSources() };
   });
 
   ipcMain.handle('sources:delete', (_event, id) => {
-    const deleted = sourceFileStore.deleteSource(id);
-    return { deleted, sources: sourceFileStore.listSources() };
+    const auto = availableSources().find(s => s.id === id && s.automatic);
+    const deleted = auto ? !!sourceFileStore.saveSource({ ...auto, enabled: false }) : sourceFileStore.deleteSource(id);
+    return { deleted, sources: availableSources() };
   });
 
-  ipcMain.handle('sources:reload', () => sourceFileStore.listSources());
+  ipcMain.handle('sources:reload', () => availableSources());
+  ipcMain.handle('sources:auto', async (_event, enabled) => {
+    sportsCatalog.setEnabled(enabled);
+    let error = '';
+    if (enabled) await sportsCatalog.refresh(true).catch(err => { error = err.message; });
+    return { sources: availableSources(), enabled: sportsCatalog.data.enabled, error };
+  });
 
   ipcMain.handle('sources:open-file', async () => {
     sourceFileStore.ensureExists();
@@ -3701,25 +5489,25 @@ function registerIpc() {
   ipcMain.handle('stream:stop', async () => stopAllStreams());
 
   ipcMain.handle('stream:close-slot', async (_event, slotId) => {
-    const idx = streamSlots.findIndex((s) => s.id === slotId);
-    if (idx === -1) return getStreamSnapshot();
-    const [removed] = streamSlots.splice(idx, 1);
-    destroySlotView(removed);
+    const transition = resolveCloseTransition(streamSlots, slotId, focusedSlotId);
+    if (!transition) return getStreamSnapshot();
+    streamSlots.splice(transition.index, 1);
+    destroySlotView(transition.removed);
 
     if (streamSlots.length === 0) {
       return stopAllStreams();
     }
+    layoutMode = normalizeLayoutMode(layoutMode, streamSlots.length);
 
-    if (focusedSlotId === slotId) {
-      const nextSlot = streamSlots[Math.min(idx, streamSlots.length - 1)];
-      focusedSlotId = nextSlot.id;
-      nextSlot.isMuted = false;
-      syncAudioMuteState();
+    if (transition.wasFocused && transition.promoted) {
+      transition.promoted.isMuted = false;
+      setFocusedSlot(transition.promoted, { soloAudio: false });
+    } else {
+      updateStreamBounds();
+      sendChatOverlayData(getFocusedSlot());
+      sendToUI('stream:status', getStreamSnapshot());
+      evaluateClutchAlertsFromCache();
     }
-    updateStreamBounds();
-    sendChatOverlayData(target);
-    sendToUI('stream:status', getStreamSnapshot());
-    evaluateClutchAlertsFromCache();
     return getStreamSnapshot();
   });
 
@@ -3728,18 +5516,7 @@ function registerIpc() {
     const soloAudio = typeof payload === 'object' && payload ? payload.soloAudio !== false : true;
     const target = streamSlots.find((s) => s.id === slotId);
     if (!target) return getStreamSnapshot();
-
-    focusedSlotId = target.id;
-    if (soloAudio) {
-      for (const s of streamSlots) {
-        s.isMuted = s.id !== target.id;
-      }
-      syncAudioMuteState();
-    }
-    updateStreamBounds();
-    sendChatOverlayData(target);
-    sendToUI('stream:status', getStreamSnapshot());
-    evaluateClutchAlertsFromCache();
+    setFocusedSlot(target, { soloAudio });
     return getStreamSnapshot();
   });
 
@@ -3753,9 +5530,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('stream:set-layout', (_event, mode) => {
-    layoutMode = mode === 'focus' ? 'focus' : 'grid';
+    if (!validateIpcPayload(IPC_CHANNELS.STREAM_SET_LAYOUT, mode).ok) return getStreamSnapshot();
+    layoutMode = normalizeLayoutMode(mode, streamSlots.length);
     updateStreamBounds();
-    sendChatOverlayData(target);
+    sendChatOverlayData(getFocusedSlot());
     sendToUI('stream:status', getStreamSnapshot());
     evaluateClutchAlertsFromCache();
     return getStreamSnapshot();
@@ -3764,9 +5542,18 @@ function registerIpc() {
   ipcMain.handle('ui:set-picker-open', (_event, open) => {
     isPickerOpen = Boolean(open);
     updateStreamBounds();
-    sendChatOverlayData(target);
+    sendChatOverlayData(getFocusedSlot());
     sendToUI('stream:status', getStreamSnapshot());
     evaluateClutchAlertsFromCache();
+    return getStreamSnapshot();
+  });
+
+  ipcMain.handle('ui:set-stream-loading', (_event, open) => {
+    const next = Boolean(open);
+    if (isStreamLoadingOpen === next) return getStreamSnapshot();
+    isStreamLoadingOpen = next;
+    updateStreamBounds();
+    sendToUI('stream:status', getStreamSnapshot());
     return getStreamSnapshot();
   });
 
@@ -3777,7 +5564,7 @@ function registerIpc() {
       : 340;
     sideDrawerWidth = open ? width : 0;
     updateStreamBounds();
-    sendChatOverlayData(target);
+    sendChatOverlayData(getFocusedSlot());
     sendToUI('stream:status', getStreamSnapshot());
     evaluateClutchAlertsFromCache();
     return getStreamSnapshot();
@@ -3802,14 +5589,23 @@ function registerIpc() {
   ipcMain.handle('willblock:report-wrong', (_event, payload) =>
     reportWrongWillblockReading(payload?.slotId)
   );
-  ipcMain.handle('willblock:retrain', () => retrainWillblockModel());
-  ipcMain.handle('willblock:open-training-dir', async () => {
+  ipcMain.handle('willblock:retrain', (_event, payload) => {
+    const valid = validateIpcPayload(IPC_CHANNELS.WILLBLOCK_RETRAIN, payload);
+    if (!valid.ok) return Promise.resolve({ ok: false, error: valid.error });
+    return retrainWillblockModel(payload?.sport || 'basketball');
+  });
+  ipcMain.handle('willblock:open-training-dir', async (_event, payload) => {
     const dir = getWillblockTrainingRoot();
     if (!dir) return { ok: false, error: 'Training directory unavailable.' };
-    fs.mkdirSync(path.join(dir, 'game'), { recursive: true });
+    const sport = normalizeSportId(payload?.sport || 'basketball', 'basketball');
     fs.mkdirSync(path.join(dir, 'ad'), { recursive: true });
+    if (sport === 'basketball') {
+      fs.mkdirSync(path.join(dir, 'game'), { recursive: true });
+    } else {
+      fs.mkdirSync(path.join(dir, sport, 'game'), { recursive: true });
+    }
     await shell.openPath(dir);
-    return { ok: true, dir };
+    return { ok: true, dir, sport };
   });
   ipcMain.handle('chat:set-enabled', (_event, enabled) => setChatOverlayEnabled(enabled));
 
@@ -3898,6 +5694,11 @@ function registerIpc() {
 
   ipcMain.handle('ui:list-loading-icons', () => listLoadingIcons());
 
+  ipcMain.handle('update:get-state', () => getUpdateStateSnapshot());
+  ipcMain.handle('update:check', async () => checkForGitUpdatesOnHome({ force: true }));
+  ipcMain.handle('update:install', async () => handleNotificationAction({ kind: 'update', action: 'update' }));
+  ipcMain.handle('update:dismiss', async () => handleNotificationAction({ kind: 'update', action: 'dismiss' }));
+
   ipcMain.handle('window:minimize', () => {
     if (mainWindow) mainWindow.minimize();
   });
@@ -3921,6 +5722,9 @@ function registerIpc() {
   ipcMain.handle('settings:update', (_event, patch) => {
     const updated = presetStore.updateSettings(patch || {});
     syncAdblockerFromSettings(updated);
+    for (const s of streamSlots) {
+      refreshSlotWillblockEligibility(s, updated);
+    }
     if (updated.willblockEnabled === false || getWillblockMode() !== 'game') {
       for (const s of streamSlots) {
         s.gamePiPActive = false;
@@ -3930,7 +5734,14 @@ function registerIpc() {
       for (const s of streamSlots) {
         s.adBlocked = false;
         s.adConsecutiveHits = 0;
+        s.adConsecutiveGames = 0;
         s.adConfidence = 0;
+        s.returningFromAdPip = false;
+      }
+    }
+    if (!isWillblockPipTransitionEnabled(updated)) {
+      for (const s of streamSlots) {
+        s.returningFromAdPip = false;
       }
     }
     for (const s of streamSlots) {
@@ -4081,6 +5892,8 @@ function registerIpc() {
 
   ipcMain.handle('api:update', async (_event, apiPatch) => {
     try {
+      const valid = validateIpcPayload(IPC_CHANNELS.API_UPDATE, apiPatch);
+      if (!valid.ok) return { ok: false, error: valid.error, apiStatus: getApiRuntimeStatus() };
       const current = presetStore.getSettings().api;
       const next = { ...current, ...(apiPatch || {}) };
       const portNum = Number.parseInt(next.port, 10);
@@ -4090,121 +5903,317 @@ function registerIpc() {
       next.port = portNum;
       next.enabled = Boolean(next.enabled);
       next.token = String(next.token || '').trim();
+      next.allowedOrigins = Array.isArray(next.allowedOrigins)
+        ? next.allowedOrigins.map((origin) => String(origin || '').trim()).filter(Boolean).join(', ')
+        : String(next.allowedOrigins || '').trim();
 
       const updated = presetStore.updateSettings({ api: next });
-      await syncApiServer(updated.api);
-      return { ok: true, settings: updated, apiStatus: apiRuntimeStatus };
+      const apiStatus = await syncApiServer(updated.api);
+      return { ok: true, settings: updated, apiStatus };
     } catch (err) {
-      return { ok: false, error: err.message || String(err), apiStatus: apiRuntimeStatus };
+      return { ok: false, error: err.message || String(err), apiStatus: getApiRuntimeStatus() };
     }
   });
+
+  ipcMain.handle('tv-server:get-status', () => getTvServerStatusSnapshot());
+
+  ipcMain.handle('tv-server:update', async (_event, tvPatch) => {
+    try {
+      const valid = validateIpcPayload(IPC_CHANNELS.TV_SERVER_UPDATE, tvPatch);
+      if (!valid.ok) {
+        return { ok: false, error: valid.error, tvServerStatus: getTvServerStatusSnapshot() };
+      }
+      const current = presetStore.getSettings().tvServer || {};
+      const next = { ...current, ...(tvPatch || {}) };
+      const portNum = Number.parseInt(next.port, 10);
+      if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
+        return {
+          ok: false,
+          error: 'TV Server port must be between 1024 and 65535.',
+          tvServerStatus: getTvServerStatusSnapshot(),
+        };
+      }
+      next.port = portNum;
+      next.enabled = Boolean(next.enabled);
+      next.host = String(next.host || '0.0.0.0').trim() === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+      next.token = String(next.token || '').trim();
+      next.allowWillblockClassify = next.allowWillblockClassify !== false;
+      next.autoBroadcastClutch = next.autoBroadcastClutch !== false;
+
+      const updated = presetStore.updateSettings({ tvServer: next });
+      await syncTvServer(updated.tvServer);
+      return { ok: true, settings: updated, tvServerStatus: getTvServerStatusSnapshot() };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err), tvServerStatus: getTvServerStatusSnapshot() };
+    }
+  });
+
+  ipcMain.handle('web-app:get-status', () => getWebAppStatusSnapshot());
+
+  ipcMain.handle('web-app:update', async (_event, webPatch) => {
+    try {
+      const valid = validateIpcPayload(IPC_CHANNELS.WEB_APP_UPDATE, webPatch);
+      if (!valid.ok) {
+        return { ok: false, error: valid.error, webAppStatus: getWebAppStatusSnapshot() };
+      }
+      const current = presetStore.getSettings().webApp || {};
+      const next = { ...current, ...(webPatch || {}) };
+      const portNum = Number.parseInt(next.port, 10);
+      if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
+        return {
+          ok: false,
+          error: 'Web App port must be between 1024 and 65535.',
+          webAppStatus: getWebAppStatusSnapshot(),
+        };
+      }
+      next.port = portNum;
+      next.enabled = Boolean(next.enabled);
+      next.host = String(next.host || '0.0.0.0').trim() === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+      next.token = String(next.token || '').trim();
+      next.requirePairing = next.requirePairing !== false;
+
+      const updated = presetStore.updateSettings({ webApp: next });
+      await syncWebAppServer(updated.webApp);
+      logger?.info('webapp.settings_updated', {
+        enabled: updated.webApp.enabled,
+        host: updated.webApp.host,
+        port: updated.webApp.port,
+        requirePairing: updated.webApp.requirePairing,
+        tokenSet: Boolean(updated.webApp.token),
+      });
+      return { ok: true, settings: updated, webAppStatus: getWebAppStatusSnapshot() };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err), webAppStatus: getWebAppStatusSnapshot() };
+    }
+  });
+
+  ipcMain.handle('web-app:create-pairing-code', (_event, payload) => {
+    if (!pairingStore) return { ok: false, error: 'Pairing store unavailable.' };
+    const ttlMs = Number(payload?.ttlMs) > 0 ? Math.min(15 * 60_000, Number(payload.ttlMs)) : undefined;
+    const created = pairingStore.createPairingCode(ttlMs ? { ttlMs } : {});
+    logger?.info('webapp.pairing_code_created', { expiresAt: created.expiresAt });
+    return {
+      ok: true,
+      ...created,
+      devices: pairingStore.listDevices(),
+      webAppStatus: getWebAppStatusSnapshot(),
+    };
+  });
+
+  ipcMain.handle('web-app:cancel-pairing-code', () => {
+    pairingStore?.cancelPairingCode();
+    return { ok: true, webAppStatus: getWebAppStatusSnapshot() };
+  });
+
+  ipcMain.handle('web-app:list-paired-devices', () => ({
+    ok: true,
+    devices: pairingStore ? pairingStore.listDevices() : [],
+    webAppStatus: getWebAppStatusSnapshot(),
+  }));
+
+  ipcMain.handle('web-app:revoke-paired-device', (_event, deviceId) => {
+    const deleted = pairingStore ? pairingStore.revokeDevice(String(deviceId || '')) : false;
+    if (deleted) logger?.info('webapp.device_revoked', { deviceId: String(deviceId || '') });
+    return {
+      ok: true,
+      deleted,
+      devices: pairingStore ? pairingStore.listDevices() : [],
+      webAppStatus: getWebAppStatusSnapshot(),
+    };
+  });
+
+  ipcMain.handle('willblock:get-model-status', () => ({
+    ok: true,
+    registry: getModelRegistryStatus(APP_ROOT),
+    telemetry: modelTelemetry ? modelTelemetry.snapshot() : null,
+  }));
+
+  ipcMain.handle('willblock:rollback-model', async (_event, payload) => rollbackWillblockModel(payload?.sport || 'basketball'));
 }
 
-async function syncApiServer(apiSettings) {
-  if (apiServer) {
-    await apiServer.stop();
-    apiServer = null;
-  }
-  if (!apiSettings || apiSettings.enabled === false) {
-    apiRuntimeStatus = { running: false, port: 0, error: '' };
-    return apiRuntimeStatus;
-  }
+function getTvServerStatusSnapshot() {
+  if (serverRuntime) return serverRuntime.getTvServerStatusSnapshot();
+  return {
+    running: false,
+    host: '0.0.0.0',
+    port: 17846,
+    lanUrls: [],
+    authRequired: false,
+    activeProxySessions: 0,
+    sseClients: 0,
+    hasWillblock: Boolean(willblockAssets.modelPath),
+    hasBrowserExtractor: true,
+    hasThumbnailer: true,
+    error: '',
+  };
+}
 
-  const targetPort = IS_SMOKE_TEST ? 0 : Number(apiSettings.port) || 17845;
-  apiServer = new LocalApiServer({
-    port: targetPort,
-    token: apiSettings.token || '',
-    handlers: {
-      getStatus: () => ({
+function getWebAppStatusSnapshot() {
+  if (serverRuntime) return serverRuntime.getWebAppStatusSnapshot();
+  return {
+    running: false,
+    host: '0.0.0.0',
+    port: 17847,
+    localUrl: '',
+    lanUrls: [],
+    tailscaleUrls: [],
+    urls: [],
+    loopbackOnly: false,
+    authRequired: true,
+    tokenRequired: false,
+    requirePairing: true,
+    pairingRequired: true,
+    pairedDeviceCount: pairingStore ? pairingStore.listDevices().length : 0,
+    activeProxySessions: 0,
+    sseClients: 0,
+    error: '',
+  };
+}
+
+function getApiRuntimeStatus() {
+  if (serverRuntime) return serverRuntime.getApiRuntimeStatus();
+  return { running: false, port: 0, host: '127.0.0.1', error: '' };
+}
+
+function ensureHlsProxyManager() {
+  if (!serverRuntime) throw new Error('Server runtime is not ready.');
+  return serverRuntime.getProxyManager();
+}
+
+function createDesktopApiHandlers({ runtime, tvHandlers }) {
+  const manager = runtime.getProxyManager();
+  return {
+    ...tvHandlers,
+    getStatus: async () => {
+      const focused = getFocusedSlot();
+      const apiSrv = runtime.getApiServer();
+      const apiStatus = runtime.getApiRuntimeStatus();
+      let directPlayer = null;
+      if (focused?.directPlayback && focused.view?.webContents && !focused.view.webContents.isDestroyed()) {
+        const proxySession = manager.getSession(focused.directProxySessionId);
+        const video = await focused.view.webContents.executeJavaScript(`(() => {
+          const v = document.querySelector('video');
+          return { title: document.title, status: document.getElementById('status')?.textContent || '',
+            readyState: v?.readyState || 0, networkState: v?.networkState || 0,
+            currentTime: v?.currentTime || 0, duration: Number.isFinite(v?.duration) ? v.duration : 0,
+            width: v?.videoWidth || 0, height: v?.videoHeight || 0,
+            buffered: v?.buffered?.length ? v.buffered.end(v.buffered.length - 1) : 0 };
+        })()`).catch(() => null);
+        directPlayer = {
+          ...video,
+          requests: proxySession?.requestCount || 0,
+          bytes: proxySession?.bytesProxied || 0,
+          lastRequests: proxySession?.lastRequests || [],
+        };
+      }
+      return {
         stream: getStreamSnapshot(),
+        directPlayer,
         windowState: getWindowStateSnapshot(),
-        sources: sourceFileStore.listSources(),
+        sources: availableSources(),
         presets: presetStore.listPresets(),
-      }),
-      findByKeywords: async (body) => {
-        const res = await handleFinderSearchAndProbe(body || {});
-        if (res.ok && res.best && body.autoPlay !== false && !body.returnOnly) {
-          await loadStreamIntoView({
-            input: res.best.embedUrl,
-            referer: res.best.referer,
-            keywords: body.keywords || '',
-            sourcePageUrl: res.best.rawInput || '',
-            label: body.label || res.best.shortTitle || '',
-            probeMeta: {
-              bitrateBps: res.best.bitrateBps || 0,
-              width: res.best.width || 0,
-              height: res.best.height || 0,
-            },
-          });
-          sendToUI('finder:external-results', { best: res.best, results: res.results });
-          if (body.focusWindow !== false && mainWindow && !mainWindow.isDestroyed()) {
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.show();
-            mainWindow.focus();
-          }
-          return { ...res, stream: getStreamSnapshot() };
-        }
-        return res;
-      },
-      watchStream: async (body) => {
-        if (!body || !body.input) {
-          return { ok: false, error: 'Missing "input" URL or <iframe>.' };
-        }
-        const stream = await loadStreamIntoView(body);
+        performance: latestPerformanceSnapshot,
+        tv: {
+          activeProxySessions: manager.getActiveCount(),
+          sseClients: apiSrv ? apiSrv.sseClients.size : 0,
+          host: apiStatus.host || '127.0.0.1',
+          lanUrls: apiStatus.running ? getLanUrls(apiStatus.port) : [],
+          webApp: runtime.getWebAppStatusSnapshot(),
+        },
+      };
+    },
+    findByKeywords: async (body) => {
+      const res = await handleFinderSearchAndProbe(body || {});
+      if (res.ok && res.best && body.autoPlay !== false && !body.returnOnly && !IS_TV_SERVER) {
+        await loadStreamIntoView({
+          input: res.best.embedUrl,
+          referer: res.best.referer,
+          keywords: body.keywords || '',
+          sourcePageUrl: res.best.rawInput || '',
+          label: body.label || res.best.shortTitle || '',
+          probeMeta: {
+            manifestUrl: res.best.manifestUrl || '',
+            manifestHeaders: res.best.manifestHeaders || null,
+            kind: res.best.kind || '',
+            bitrateBps: res.best.bitrateBps || 0,
+            width: res.best.width || 0,
+            height: res.best.height || 0,
+          },
+        });
+        sendToUI('finder:external-results', { best: res.best, results: res.results });
         if (body.focusWindow !== false && mainWindow && !mainWindow.isDestroyed()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.show();
           mainWindow.focus();
         }
-        return { ok: true, stream };
-      },
-      stopStream: async () => stopAllStreams(),
-      updateWindow: async (body = {}) => {
-        if (typeof body.alwaysOnTop === 'boolean' && mainWindow) {
-          mainWindow.setAlwaysOnTop(body.alwaysOnTop, 'floating');
-          presetStore.updateSettings({ alwaysOnTop: body.alwaysOnTop });
-        }
-        if (typeof body.borderless === 'boolean') {
-          setBorderless(body.borderless);
-        }
-        if (typeof body.muted === 'boolean') {
-          isMuted = body.muted;
-          syncAudioMuteState();
-          sendToUI('stream:status', getStreamSnapshot());
-        }
-        if (body.show && mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-        }
-        const ws = getWindowStateSnapshot();
-        sendToUI('window:state', ws);
-        return ws;
-      },
-      listSources: () => sourceFileStore.listSources(),
-      saveSource: (body) => {
-        const saved = sourceFileStore.saveSource(body || {});
-        const sources = sourceFileStore.listSources();
-        sendToUI('sources:updated', sources);
-        return { ok: true, saved, sources };
-      },
-      deleteSource: (id) => {
-        const deleted = sourceFileStore.deleteSource(id);
-        const sources = sourceFileStore.listSources();
-        sendToUI('sources:updated', sources);
-        return { deleted, sources };
-      },
+        return { ...res, stream: getStreamSnapshot() };
+      }
+      return res;
     },
-  });
+    watchStream: async (body) => {
+      if (!body || !body.input) {
+        return { ok: false, error: 'Missing "input" URL or <iframe>.' };
+      }
+      const stream = await loadStreamIntoView(body);
+      if (body.focusWindow !== false && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      return { ok: true, stream };
+    },
+    stopStream: async () => stopAllStreams(),
+    updateWindow: async (body = {}) => {
+      if (typeof body.alwaysOnTop === 'boolean' && mainWindow) {
+        mainWindow.setAlwaysOnTop(body.alwaysOnTop, 'floating');
+        presetStore.updateSettings({ alwaysOnTop: body.alwaysOnTop });
+      }
+      if (typeof body.borderless === 'boolean') {
+        setBorderless(body.borderless);
+      }
+      if (typeof body.muted === 'boolean') {
+        isMuted = body.muted;
+        syncAudioMuteState();
+        sendToUI('stream:status', getStreamSnapshot());
+      }
+      if (body.show && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+      const ws = getWindowStateSnapshot();
+      sendToUI('window:state', ws);
+      return ws;
+    },
+    listSources: () => sourceFileStore.listSources(),
+    saveSource: (body) => {
+      const saved = sourceFileStore.saveSource(body || {});
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { ok: true, saved, sources };
+    },
+    deleteSource: (id) => {
+      const deleted = sourceFileStore.deleteSource(id);
+      const sources = sourceFileStore.listSources();
+      sendToUI('sources:updated', sources);
+      return { deleted, sources };
+    },
+  };
+}
 
-  try {
-    const boundPort = await apiServer.start(targetPort);
-    apiRuntimeStatus = { running: true, port: boundPort, error: '' };
-  } catch (err) {
-    apiServer = null;
-    apiRuntimeStatus = { running: false, port: 0, error: err.message || String(err) };
-  }
-  return apiRuntimeStatus;
+async function syncTvServer(tvSettings) {
+  if (!serverRuntime) throw new Error('Server runtime is not ready.');
+  return serverRuntime.syncTvServer(tvSettings);
+}
+
+async function syncWebAppServer(webAppSettings) {
+  if (!serverRuntime) throw new Error('Server runtime is not ready.');
+  return serverRuntime.syncWebAppServer(webAppSettings);
+}
+
+async function syncApiServer(apiSettings) {
+  if (!serverRuntime) throw new Error('Server runtime is not ready.');
+  return serverRuntime.syncApiServer(apiSettings);
 }
 
 app.on('login', (event, webContents, _details, authInfo, callback) => {
@@ -4244,7 +6253,7 @@ function startWatchingSourcesFile() {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         if (sourceFileStore) {
-          sendToUI('sources:updated', sourceFileStore.listSources());
+          sendToUI('sources:updated', availableSources());
         }
       }, 250);
     });
@@ -4255,9 +6264,45 @@ function startWatchingSourcesFile() {
 
 app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData');
-  presetStore = new PresetStore(userDataDir);
+  logger = createLogger({ dir: path.join(userDataDir, 'logs') });
+  process.on('uncaughtException', (err) => {
+    logger.error('process.uncaught_exception', { error: err?.stack || String(err) });
+  });
+  process.on('unhandledRejection', (reason) => {
+    logger.warn('process.unhandled_rejection', {
+      error: reason?.stack || String(reason),
+    });
+  });
+  app.on('render-process-gone', (_event, webContents, details) => {
+    logger.error('process.render_process_gone', {
+      reason: details?.reason || '',
+      exitCode: details?.exitCode ?? null,
+      url: (() => { try { return webContents?.getURL?.() || ''; } catch { return ''; } })(),
+    });
+  });
+  app.on('child-process-gone', (_event, details) => {
+    logger.error('process.child_process_gone', {
+      type: details?.type || '',
+      reason: details?.reason || '',
+      exitCode: details?.exitCode ?? null,
+    });
+  });
+  presetStore = new PresetStore(userDataDir, { secretCodec: createElectronSecretCodec() });
+  pairingStore = new DevicePairingStore(userDataDir);
+  modelTelemetry = new ModelTelemetry({ filePath: path.join(userDataDir, 'willblock-telemetry.json') });
   sourceFileStore = new SourceFileStore(resolveSourcesFilePath(userDataDir));
   sourceFileStore.ensureExists(presetStore.listSources());
+  sportsCatalog = new SportsCatalog(userDataDir);
+  streamHistory = new StreamHistory(userDataDir);
+  const refreshCatalog = () => sportsCatalog.refresh().then(() => sendToUI('sources:updated', availableSources())).catch(() => {});
+  if (!IS_SMOKE_TEST) {
+    refreshCatalog();
+    setInterval(refreshCatalog, 30 * 60000).unref();
+  }
+  app.on('before-quit', () => {
+    streamHistory.flush();
+    modelTelemetry?.flush();
+  });
   // Migrate any legacy JSON sources into sources.txt once if sources.txt has none yet
   if (sourceFileStore.listSources().length === 0) {
     for (const legacy of presetStore.listSources()) {
@@ -4285,8 +6330,70 @@ app.whenReady().then(async () => {
 
   setupStreamSession();
   await applyProxyToSession(session.fromPartition(STREAM_PARTITION), settings.proxy, false).catch(() => {});
+  if (!IS_SMOKE_TEST) {
+    const warmListings = async () => {
+      const top = availableSources().filter(s => s.enabled !== false)
+        .sort((a, b) => streamHistory.sourceScore(b.url) - streamHistory.sourceScore(a.url))
+        .slice(0, discoveryConcurrency());
+      await Promise.allSettled(top.map(site => withDiscoverySlot(() => fetchAndScrapeSite(site.url, [], {
+        cacheListing: true,
+        timeoutMs: 2500,
+        adBlocker,
+        fetchImpl: (url, init) => session.fromPartition(STREAM_PARTITION).fetch(url, init),
+      }))));
+    };
+    warmListings();
+    setInterval(warmListings, 35000).unref();
+  }
+  serverRuntime = createServerRuntime({
+    appRoot: APP_ROOT,
+    userDataDir,
+    isTvServer: IS_TV_SERVER,
+    isSmokeTest: IS_SMOKE_TEST,
+    getSettings: () => presetStore.getSettings(),
+    getAdBlocker: () => adBlocker,
+    getWillblockClassifier: () => willblockClassifier,
+    getWillblockModelPath: () => willblockAssets.modelPath,
+    nativeImage,
+    findAndProbe: (payload) => handleFinderSearchAndProbe(payload),
+    streamHistory,
+    streamFetch: (url, init) => session.fromPartition(STREAM_PARTITION).fetch(url, { ...init, useSessionCookies: true }),
+    listSources: () => availableSources(),
+    saveSource: (body) => {
+      const saved = sourceFileStore.saveSource(body || {});
+      const sources = availableSources();
+      sendToUI('sources:updated', sources);
+      return { ok: true, saved, sources };
+    },
+    deleteSource: (id) => {
+      const deleted = sourceFileStore.deleteSource(id);
+      const sources = availableSources();
+      sendToUI('sources:updated', sources);
+      return { deleted, sources };
+    },
+    createApiHandlers: (ctx) => createDesktopApiHandlers(ctx),
+    pairingStore,
+    logger,
+  });
   await syncApiServer(settings.api);
+  await syncTvServer(settings.tvServer);
+  await syncWebAppServer(settings.webApp);
   registerIpc();
+  setInterval(() => samplePerformanceBudget('periodic'), 60_000).unref?.();
+
+  if (IS_TV_SERVER) {
+    const status = getTvServerStatusSnapshot();
+    console.log(`WillStream TV Server (Electron mode) listening on http://${status.host}:${status.port}`);
+    for (const u of status.lanUrls) {
+      console.log(`  LAN URL: ${u}`);
+    }
+    if (!status.running) {
+      console.error(`Failed to start TV API server: ${status.error}`);
+    }
+    startClutchMonitor();
+    return;
+  }
+
   createWindow();
 
   if (IS_SMOKE_TEST || IS_WILLBLOCK_TEST) {
@@ -4423,8 +6530,15 @@ app.whenReady().then(async () => {
   } else {
     startClutchMonitor();
     mainWindow.webContents.once('did-finish-load', () => {
+      sendUpdateState();
       checkForGitUpdatesOnHome();
     });
+    if (!updateCheckInterval) {
+      updateCheckInterval = setInterval(() => {
+        checkForGitUpdatesOnHome().catch(() => {});
+      }, 4 * 60 * 60 * 1000);
+      updateCheckInterval.unref?.();
+    }
   }
 
   app.on('activate', () => {
@@ -4435,6 +6549,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (IS_TV_SERVER) {
+    // Headless TV server mode has no persistent mainWindow; keep alive when temporary probe/scraper windows close.
+    return;
+  }
   stopBufferMonitor();
   stopWillblockMonitor();
   stopChatMonitor();
@@ -4446,10 +6564,20 @@ app.on('window-all-closed', () => {
   if (embedServer) {
     embedServer.stop();
   }
-  if (apiServer) {
-    apiServer.stop();
-  }
+  serverRuntime?.stopAll().catch(() => {});
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('before-quit', () => {
+  modelTelemetry?.flush();
+  if (!IS_TV_SERVER) return;
+  stopClutchMonitor();
+  if (sourcesWatcher) {
+    sourcesWatcher.close();
+    sourcesWatcher = null;
+  }
+  if (embedServer) embedServer.stop();
+  serverRuntime?.stopAll().catch(() => {});
 });

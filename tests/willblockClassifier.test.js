@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +19,43 @@ test('isNbaBroadcast identifies NBA games and rejects NFL broadcasts', () => {
   assert.equal(isNbaBroadcast({ label: 'Lakers vs Celtics Live' }), true);
   assert.equal(isNbaBroadcast({ keywords: 'kansas city, chiefs, buffalo, bills' }), false);
   assert.equal(isNbaBroadcast({ label: 'ESPN News' }), false);
+});
+
+test('detectBroadcastSport recognizes football/soccer and many other sports', () => {
+  const {
+    detectBroadcastSport,
+    getSportLabel,
+    normalizeWillblockSports,
+    isWillblockSportEnabled,
+  } = require('../src/core/willblockClassifier');
+
+  assert.equal(detectBroadcastSport({ league: 'soccer', keywords: 'Barnet, Leicester' }), 'soccer');
+  assert.equal(detectBroadcastSport({ label: 'Arsenal vs Chelsea Live' }), 'soccer');
+  assert.equal(detectBroadcastSport({ title: 'Real Madrid vs Barcelona' }), 'soccer');
+  assert.equal(detectBroadcastSport({ keywords: 'premier league, arsenal, chelsea' }), 'soccer');
+  assert.equal(detectBroadcastSport({ keywords: 'futbol, liga mx' }), 'soccer');
+  assert.equal(detectBroadcastSport({ league: 'nfl', label: 'KC @ BUF' }), 'american_football');
+  assert.equal(detectBroadcastSport({ label: 'Chiefs vs Bills' }), 'american_football');
+  assert.equal(detectBroadcastSport({ league: 'mlb', label: 'NYY @ BOS' }), 'baseball');
+  assert.equal(detectBroadcastSport({ league: 'nhl' }), 'hockey');
+  assert.equal(detectBroadcastSport({ league: 'tennis' }), 'tennis');
+  assert.equal(detectBroadcastSport({ league: 'mma' }), 'combat_sports');
+  assert.equal(detectBroadcastSport({ league: 'racing' }), 'motorsports');
+  assert.equal(detectBroadcastSport({ league: 'golf' }), 'golf');
+  assert.equal(detectBroadcastSport({ league: 'cricket' }), 'cricket');
+  assert.equal(detectBroadcastSport({ league: 'rugby' }), 'rugby');
+  assert.equal(detectBroadcastSport({ league: 'ncaam' }), 'basketball');
+  assert.equal(detectBroadcastSport({ label: 'ESPN News' }), '');
+  assert.equal(getSportLabel('soccer'), 'Soccer / Football (Fútbol)');
+
+  const defaults = normalizeWillblockSports();
+  assert.equal(defaults.basketball, true);
+  assert.equal(defaults.soccer, true);
+  const disabled = normalizeWillblockSports({ soccer: false });
+  assert.equal(disabled.soccer, false);
+  assert.equal(disabled.basketball, true);
+  assert.equal(isWillblockSportEnabled({ willblockSports: disabled }, 'soccer'), false);
+  assert.equal(isWillblockSportEnabled({ willblockSports: disabled }, 'american_football'), true);
 });
 
 test('softmax2 computes normalized probabilities', () => {
@@ -55,6 +93,45 @@ test('resolveWillblockAssets finds ONNX model, overlay.jpg, and music.mp3', () =
   assert.ok(assets.musicPath.endsWith('music.mp3'));
 });
 
+test('resolveWillblockAssets maps dedicated sport models for every supported sport', () => {
+  const assets = resolveWillblockAssets(path.resolve(__dirname, '..'));
+  const expected = {
+    soccer: 'soccer_vs_ad.onnx',
+    american_football: 'american_football_vs_ad.onnx',
+    baseball: 'baseball_vs_ad.onnx',
+    hockey: 'hockey_vs_ad.onnx',
+    tennis: 'tennis_vs_ad.onnx',
+    combat_sports: 'combat_sports_vs_ad.onnx',
+    motorsports: 'motorsports_vs_ad.onnx',
+    golf: 'golf_vs_ad.onnx',
+    cricket: 'cricket_vs_ad.onnx',
+    rugby: 'rugby_vs_ad.onnx',
+    volleyball: 'volleyball_vs_ad.onnx',
+    darts: 'darts_vs_ad.onnx',
+    snooker: 'snooker_vs_ad.onnx',
+    esports: 'esports_vs_ad.onnx',
+    cycling: 'cycling_vs_ad.onnx',
+  };
+  assert.ok(
+    assets.models.basketball.endsWith('nba_vs_ad.onnx')
+    || assets.models.basketball.endsWith('nba_vs_ad.int8.onnx')
+  );
+  for (const [sport, fileName] of Object.entries(expected)) {
+    assert.ok(assets.models[sport], `missing model mapping for ${sport}`);
+    const int8Name = fileName.replace(/\.onnx$/, '.int8.onnx');
+    assert.ok(
+      assets.models[sport].endsWith(fileName) || assets.models[sport].endsWith(int8Name),
+      `${sport} -> ${assets.models[sport]}`
+    );
+    if (fs.existsSync(path.join(__dirname, '..', 'willblock', int8Name))) {
+      assert.ok(
+        assets.models[sport].endsWith(int8Name),
+        `${sport} should prefer quantized ${int8Name}, got ${assets.models[sport]}`
+      );
+    }
+  }
+});
+
 test('WillblockClassifier runs ONNX ResNet18 inference cleanly on BGRA input', async () => {
   const assets = resolveWillblockAssets(path.resolve(__dirname, '..'));
   const classifier = new WillblockClassifier({ modelPath: assets.modelPath, threshold: 0.6 });
@@ -64,6 +141,22 @@ test('WillblockClassifier runs ONNX ResNet18 inference cleanly on BGRA input', a
   assert.ok(Number.isFinite(res.adConfidence));
   assert.ok(Number.isFinite(res.gameConfidence));
   assert.ok(Math.abs(res.adConfidence + res.gameConfidence - 1) < 1e-5);
+});
+
+test('WillblockClassifier loads quantized INT8 sport model and returns valid probabilities', async () => {
+  const int8Path = path.join(__dirname, '..', 'willblock', 'soccer_vs_ad.int8.onnx');
+  if (!fs.existsSync(int8Path)) return;
+  const classifier = new WillblockClassifier({ modelPath: int8Path, threshold: 0.6 });
+  const greyBitmap = Buffer.alloc(INPUT_SIZE * INPUT_SIZE * 4, 128);
+  const res = await classifier.classifyBitmap(greyBitmap, INPUT_SIZE, INPUT_SIZE);
+  assert.ok(['ad', 'game'].includes(res.label));
+  assert.ok(Number.isFinite(res.adConfidence));
+  assert.ok(Math.abs(res.adConfidence + res.gameConfidence - 1) < 1e-5);
+  const stat = fs.statSync(int8Path);
+  const original = path.join(__dirname, '..', 'willblock', 'soccer_vs_ad.onnx');
+  if (fs.existsSync(original)) {
+    assert.ok(stat.size < fs.statSync(original).size * 0.5, 'int8 model should be much smaller than float32 ONNX');
+  }
 });
 
 test('willblock-overlay.html and willblock-overlay.js DOM IDs align', () => {
@@ -116,31 +209,84 @@ test('manual ad toggle UI/IPC wiring and Christmas chrome border removal', () =>
   assert.ok(!css.includes(':root[data-theme="christmas"] #chrome'));
 });
 
-test('advanceAdDetectionState requires two consecutive ad detections to enable overlay', () => {
+test('advanceAdDetectionState requires sustained ad detections to enable overlay', () => {
   const { advanceAdDetectionState } = require('../src/core/willblockClassifier');
 
-  let st = { adBlocked: false, consecutiveAds: 0 };
-  // 1st ad detection should NOT activate yet
+  let st = { adBlocked: false, consecutiveAds: 0, consecutiveGames: 0 };
+  // Short ad bursts should not activate the overlay yet
   st = advanceAdDetectionState(st, true);
-  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 1 });
+  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 1, consecutiveGames: 0 });
+  st = advanceAdDetectionState(st, true);
+  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 2, consecutiveGames: 0 });
 
-  // Non-ad resets streak so isolated single hits do not accumulate
+  // A game sample resets the ad streak
   st = advanceAdDetectionState(st, false);
-  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 0 });
+  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 0, consecutiveGames: 0 });
 
-  // Two consecutive ad detections activate adBlocked
+  // Three consecutive ad detections activate adBlocked
+  st = advanceAdDetectionState(st, true);
   st = advanceAdDetectionState(st, true);
   assert.equal(st.adBlocked, false);
   st = advanceAdDetectionState(st, true);
-  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 2 });
+  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 3, consecutiveGames: 0 });
 
   // Subsequent ad stays blocked
   st = advanceAdDetectionState(st, true);
-  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 3 });
+  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 4, consecutiveGames: 0 });
+});
 
-  // Returning to game resets both
+test('advanceAdDetectionState requires sustained game detections to end an ad block', () => {
+  const { advanceAdDetectionState } = require('../src/core/willblockClassifier');
+
+  let st = { adBlocked: false, consecutiveAds: 0, consecutiveGames: 0 };
+  for (let i = 0; i < 3; i += 1) st = advanceAdDetectionState(st, true);
+  assert.equal(st.adBlocked, true);
+
+  // A single game blip must not end the block
   st = advanceAdDetectionState(st, false);
-  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 0 });
+  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 0, consecutiveGames: 1 });
+  // An ad prediction during the blip resets the game streak
+  st = advanceAdDetectionState(st, true);
+  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 1, consecutiveGames: 0 });
+
+  // Three game detections still keep the block; the fourth releases it
+  st = advanceAdDetectionState(st, false);
+  st = advanceAdDetectionState(st, false);
+  st = advanceAdDetectionState(st, false);
+  assert.deepEqual(st, { adBlocked: true, consecutiveAds: 0, consecutiveGames: 3 });
+  st = advanceAdDetectionState(st, false);
+  assert.deepEqual(st, { adBlocked: false, consecutiveAds: 0, consecutiveGames: 0 });
+});
+
+test('advanceAdDetectionState prevents halftime-show flicker from rapidly toggling the overlay', () => {
+  const { advanceAdDetectionState } = require('../src/core/willblockClassifier');
+
+  // Alternating/short-burst predictions while watching court entertainment
+  // should never latch into an ad block.
+  let st = { adBlocked: false, consecutiveAds: 0, consecutiveGames: 0 };
+  const halftimePattern = [false, true, false, true, true, false, true, true, false, true, false, true];
+  for (const isAd of halftimePattern) {
+    st = advanceAdDetectionState(st, isAd);
+    assert.equal(st.adBlocked, false);
+  }
+
+  // Once blocked, a typical flickering pattern (two game predictions, one ad)
+  // must remain blocked instead of expanding/re-shrinking repeatedly.
+  for (let i = 0; i < 3; i += 1) st = advanceAdDetectionState(st, true);
+  assert.equal(st.adBlocked, true);
+  for (const isAd of [false, false, true, false, false, true, false, false]) {
+    st = advanceAdDetectionState(st, isAd);
+    assert.equal(st.adBlocked, true);
+  }
+});
+
+test('Willblock monitor passes per-slot game hysteresis state through detection transitions', () => {
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(mainJs, /consecutiveGames: slot\.adConsecutiveGames/);
+  assert.match(mainJs, /slot\.adConsecutiveGames = nextAdState\.consecutiveGames/);
+  assert.match(mainJs, /adConsecutiveGames: 0/);
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  assert.match(html, /Detection is smoothed to avoid flicker during halftime shows/);
 });
 
 test('training screenshot helpers organize game/ad samples and UI wiring aligns', () => {
@@ -199,6 +345,81 @@ test('training screenshot helpers organize game/ad samples and UI wiring aligns'
 
   const retrainPy = path.join(__dirname, '../willblock/retrain.py');
   assert.ok(fs.existsSync(retrainPy));
+});
+
+test('per-sport training samples are stored separately while ads are shared', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const {
+    resolveWillblockTrainingDir,
+    saveWillblockTrainingSample,
+    getWillblockTrainingStats,
+  } = require('../src/core/willblockClassifier');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'willblock-sport-train-'));
+  try {
+    const root = resolveWillblockTrainingDir(tmpDir, tmpDir);
+    const sGame = saveWillblockTrainingSample(root, 'game', Buffer.from([0xff, 0xd8, 0xff]), 'Arsenal vs Chelsea', new Date(), 'soccer');
+    const sAd = saveWillblockTrainingSample(root, 'ad', Buffer.from([0xff, 0xd8, 0xff]), 'Arsenal vs Chelsea', new Date(), 'soccer');
+    assert.ok(sGame.filePath.includes(`${path.sep}soccer${path.sep}game${path.sep}`));
+    assert.ok(sAd.filePath.includes(`${path.sep}ad${path.sep}`));
+    assert.equal(sGame.sport, 'soccer');
+    assert.deepEqual(getWillblockTrainingStats(root, 'soccer'), {
+      dir: root,
+      gameCount: 1,
+      adCount: 1,
+      total: 2,
+    });
+    assert.deepEqual(getWillblockTrainingStats(root, 'basketball'), {
+      dir: root,
+      gameCount: 0,
+      adCount: 1,
+      total: 1,
+    });
+    assert.equal(getWillblockTrainingStats(root).total, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('PresetStore persists Willblock sport coverage and training sport settings', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { PresetStore } = require('../src/core/presetStore');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'willblock-sports-cfg-'));
+  try {
+    const store = new PresetStore(tmpDir);
+    assert.equal(store.getSettings().willblockSports.soccer, true);
+    assert.equal(store.getSettings().willblockSports.american_football, true);
+    assert.equal(store.getSettings().trainingSport, 'basketball');
+    store.updateSettings({
+      willblockSports: { soccer: false },
+      trainingSport: 'soccer',
+    });
+    const reloaded = new PresetStore(tmpDir).getSettings();
+    assert.equal(reloaded.willblockSports.soccer, false);
+    assert.equal(reloaded.willblockSports.basketball, true);
+    assert.equal(reloaded.trainingSport, 'soccer');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('loading screen exposes a Back control wired to cancel finder work', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(__dirname, '../src/main/preload.js'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/styles.css'), 'utf8');
+  assert.match(html, /id="btn-loading-back"/);
+  assert.match(appJs, /function cancelLoadingScreen/);
+  assert.match(appJs, /api\.cancelFinder/);
+  assert.match(preloadJs, /finder:cancel/);
+  assert.match(mainJs, /ipcMain\.handle\('finder:cancel'/);
+  assert.match(css, /\.loading-back-btn/);
 });
 
 test('Training tab UI, PresetStore hotkey persistence, and Electron input matching work', () => {

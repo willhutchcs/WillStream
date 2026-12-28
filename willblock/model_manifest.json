@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "models": {
+    "soccer": {
+      "sport": "soccer",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:55:32.427501+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 219,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0073,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\soccer.json"
+      },
+      "onnxPath": "willblock\\soccer_vs_ad.int8.onnx",
+      "onnxBytes": 11229794,
+      "onnxSha256": "da8aad0afae9d1594cbf1c6771be9594c904554c2b02138e00c58da117ac525a"
+    },
+    "american_football": {
+      "sport": "american_football",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:51.016700+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 164,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0025,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\american_football.json"
+      }
+    },
+    "baseball": {
+      "sport": "baseball",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:51.429252+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 157,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0082,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\baseball.json"
+      }
+    },
+    "hockey": {
+      "sport": "hockey",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:51.980487+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 208,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0003,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\hockey.json"
+      }
+    },
+    "tennis": {
+      "sport": "tennis",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:52.390561+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 128,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0015,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\tennis.json"
+      }
+    },
+    "combat_sports": {
+      "sport": "combat_sports",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:52.898508+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 173,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0002,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\combat_sports.json"
+      }
+    },
+    "motorsports": {
+      "sport": "motorsports",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:53.410908+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 168,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0018,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\motorsports.json"
+      }
+    },
+    "golf": {
+      "sport": "golf",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:53.981599+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 197,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0031,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\golf.json"
+      }
+    },
+    "cricket": {
+      "sport": "cricket",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:54.381581+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 115,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0003,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\cricket.json"
+      }
+    },
+    "rugby": {
+      "sport": "rugby",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:54.873658+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 162,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0005,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\rugby.json"
+      }
+    },
+    "volleyball": {
+      "sport": "volleyball",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:55.378149+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 170,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0006,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\volleyball.json"
+      }
+    },
+    "darts": {
+      "sport": "darts",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:55.896108+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 180,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.005,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\darts.json"
+      }
+    },
+    "snooker": {
+      "sport": "snooker",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:56.318697+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 134,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0007,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\snooker.json"
+      }
+    },
+    "esports": {
+      "sport": "esports",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:56.777401+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 136,
+        "accuracy": 0.9926,
+        "precision": 1.0,
+        "recall": 0.9839,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0109,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\esports.json"
+      }
+    },
+    "cycling": {
+      "sport": "cycling",
+      "videoGroupedEval": {
+        "evaluatedAt": "2026-12-23T02:51:57.281486+00:00",
+        "splitStrategy": "video-grouped",
+        "valSamples": 176,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "falsePositiveRate": 0.0,
+        "ece": 0.0014,
+        "hardNegatives": null,
+        "reportPath": "willblock\\model_reports\\cycling.json"
+      }
+    }
+  },
+  "backups": {},
+  "history": [],
+  "updatedAt": "2026-12-23T02:55:32.427501+00:00"
+}

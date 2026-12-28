@@ -8,10 +8,24 @@
   const welcomeEl = document.getElementById('welcome-view');
   const settingsScreenEl = document.getElementById('settings-screen');
   const loadingScreenEl = document.getElementById('loading-screen');
+  const loadingSpinnerWrap = document.getElementById('loading-spinner-wrap');
   const loadingIconImg = document.getElementById('loading-icon-img');
   const loadingMessageEl = document.getElementById('loading-message');
+  const btnLoadingBack = document.getElementById('btn-loading-back');
   const errorBanner = document.getElementById('error-banner');
   const errorText = document.getElementById('error-text');
+
+  const updateBannerEl = document.getElementById('update-banner');
+  const updateBannerTitleEl = document.getElementById('update-banner-title');
+  const updateBannerSubEl = document.getElementById('update-banner-sub');
+  const updateBannerProgressEl = document.getElementById('update-banner-progress');
+  const updateBannerProgressFillEl = document.getElementById('update-banner-progress-fill');
+  const btnUpdateInstall = document.getElementById('btn-update-install');
+  const btnUpdateDismiss = document.getElementById('btn-update-dismiss');
+  const updateCurrentVersionEl = document.getElementById('update-current-version');
+  const updateStatusTextEl = document.getElementById('update-status-text');
+  const btnCheckUpdates = document.getElementById('btn-check-updates');
+  const btnInstallUpdate = document.getElementById('btn-install-update');
 
   const statusDot = document.getElementById('status-dot');
   const streamTitleEl = document.getElementById('stream-title');
@@ -47,6 +61,7 @@
     accent: document.getElementById('theme-hex-accent'),
   };
   const vpnNavPill = document.getElementById('vpn-nav-pill');
+  const serverNavPill = document.getElementById('server-nav-pill');
   const apiNavPill = document.getElementById('api-nav-pill');
   const logCountEl = document.getElementById('log-count');
   const blockedLogEl = document.getElementById('blocked-log');
@@ -69,6 +84,7 @@
   const chkAutoPlayClick = document.getElementById('chk-autoplay-click');
   const chkAutoExtract = document.getElementById('chk-auto-extract');
   const chkBufferingPrompt = document.getElementById('chk-buffering-prompt');
+  const chkDisableLoadingSpinnerPictures = document.getElementById('chk-disable-loading-spinner-pictures');
 
   const chkBuiltinAdblock = document.getElementById('chk-builtin-adblock');
   const chkCommunityLists = document.getElementById('chk-community-lists');
@@ -79,6 +95,7 @@
   const selThirdPartyMode = document.getElementById('sel-third-party-mode');
   const chkWillblockEnabled = document.getElementById('chk-willblock-enabled');
   const chkWillblockMusic = document.getElementById('chk-willblock-music');
+  const chkWillblockPipTransition = document.getElementById('chk-willblock-pip-transition');
   const selWillblockMode = document.getElementById('sel-willblock-mode');
   const selWillblockThreshold = document.getElementById('sel-willblock-threshold');
   const willblockStatusTextEl = document.getElementById('willblock-status-text');
@@ -89,9 +106,14 @@
   const trainingHotkeyHintEl = document.getElementById('training-hotkey-hint');
   const kbdTrainingMistakeEl = document.getElementById('kbd-training-mistake');
   const willblockTrainingStatsEl = document.getElementById('willblock-training-stats');
+  const willblockSportsGrid = document.getElementById('willblock-sports-grid');
+  const willblockModelNoteEl = document.getElementById('willblock-model-note');
+  const selTrainingSport = document.getElementById('sel-training-sport');
   const btnOpenTrainingDir = document.getElementById('btn-open-training-dir');
   const btnRetrainModel = document.getElementById('btn-retrain-model');
+  const btnRollbackModel = document.getElementById('btn-rollback-model');
   const willblockRetrainStatusEl = document.getElementById('willblock-retrain-status');
+  const willblockModelRegistryStatusEl = document.getElementById('willblock-model-registry-status');
   const btnSyncLists = document.getElementById('btn-sync-lists');
   const filterListStatusEl = document.getElementById('filter-list-status');
   const customRulesEl = document.getElementById('custom-rules');
@@ -115,6 +137,9 @@
   const drawerPresetList = document.getElementById('drawer-preset-list');
 
   const finderStatusEl = document.getElementById('finder-status');
+  const finderDiagnosticPanel = document.getElementById('finder-diagnostic-panel');
+  const finderDiagnosticOutput = document.getElementById('finder-diagnostic-output');
+  const btnCopyFinderDiagnostics = document.getElementById('btn-copy-finder-diagnostics');
   const sourceNameEl = document.getElementById('source-name');
   const sourceUrlEl = document.getElementById('source-url');
   const btnAddSource = document.getElementById('btn-add-source');
@@ -122,6 +147,48 @@
   const btnReloadSources = document.getElementById('btn-reload-sources');
   const sourceCountEl = document.getElementById('source-count');
   const sourceListEl = document.getElementById('source-list');
+  const chkTvServerEnabled = document.getElementById('chk-tv-server-enabled');
+  const tvServerHostEl = document.getElementById('tv-server-host');
+  const tvServerPortEl = document.getElementById('tv-server-port');
+  const tvServerTokenEl = document.getElementById('tv-server-token');
+  const chkTvWillblock = document.getElementById('chk-tv-willblock');
+  const chkTvClutch = document.getElementById('chk-tv-clutch');
+  const btnSaveTvServer = document.getElementById('btn-save-tv-server');
+  const btnRefreshTvServer = document.getElementById('btn-refresh-tv-server');
+  const btnCopyTvUrl = document.getElementById('btn-copy-tv-url');
+  const btnGenerateTvToken = document.getElementById('btn-generate-tv-token');
+  const btnToggleTvToken = document.getElementById('btn-toggle-tv-token');
+  const tvServerStatusTextEl = document.getElementById('tv-server-status-text');
+  const tvServerSseCountEl = document.getElementById('tv-server-sse-count');
+  const tvServerProxyCountEl = document.getElementById('tv-server-proxy-count');
+  const tvServerUrlsWrapEl = document.getElementById('tv-server-urls-wrap');
+  const tvServerUrlsListEl = document.getElementById('tv-server-urls-list');
+  const tvServerCopyHintEl = document.getElementById('tv-server-copy-hint');
+  const tvServerSaveHintEl = document.getElementById('tv-server-save-hint');
+
+  const chkWebAppEnabled = document.getElementById('chk-web-app-enabled');
+  const chkWebAppRequirePairing = document.getElementById('chk-web-app-require-pairing');
+  const btnCreatePairingCode = document.getElementById('btn-create-pairing-code');
+  const btnCancelPairingCode = document.getElementById('btn-cancel-pairing-code');
+  const webAppPairingHintEl = document.getElementById('web-app-pairing-hint');
+  const webAppPairingCodeWrapEl = document.getElementById('web-app-pairing-code-wrap');
+  const webAppPairingCodeEl = document.getElementById('web-app-pairing-code');
+  const webAppPairingExpiryEl = document.getElementById('web-app-pairing-expiry');
+  const webAppPairedDevicesListEl = document.getElementById('web-app-paired-devices-list');
+  const webAppHostEl = document.getElementById('web-app-host');
+  const webAppPortEl = document.getElementById('web-app-port');
+  const webAppTokenEl = document.getElementById('web-app-token');
+  const btnSaveWebApp = document.getElementById('btn-save-web-app');
+  const btnRefreshWebApp = document.getElementById('btn-refresh-web-app');
+  const btnCopyWebAppUrl = document.getElementById('btn-copy-web-app-url');
+  const btnGenerateWebAppToken = document.getElementById('btn-generate-web-app-token');
+  const btnToggleWebAppToken = document.getElementById('btn-toggle-web-app-token');
+  const webAppStatusTextEl = document.getElementById('web-app-status-text');
+  const webAppUrlsWrapEl = document.getElementById('web-app-urls-wrap');
+  const webAppUrlsListEl = document.getElementById('web-app-urls-list');
+  const webAppCopyHintEl = document.getElementById('web-app-copy-hint');
+  const webAppSaveHintEl = document.getElementById('web-app-save-hint');
+
   const apiEndpointLabelEl = document.getElementById('api-endpoint-label');
   const chkApiEnabled = document.getElementById('chk-api-enabled');
   const apiPortEl = document.getElementById('api-port');
@@ -129,6 +196,7 @@
   const btnSaveApi = document.getElementById('btn-save-api');
   const btnCopyApiSnippet = document.getElementById('btn-copy-api-snippet');
   const apiStatusHint = document.getElementById('api-status-hint');
+  const apiAllowedOriginsEl = document.getElementById('api-allowed-origins');
 
   const streamStripEl = document.getElementById('stream-strip');
   const streamSlotsBarEl = document.getElementById('stream-slots-bar');
@@ -189,14 +257,20 @@
     loadedDomains: [],
     filterListStatus: null,
     apiStatus: { running: false, port: 17845, error: '' },
+    tvServerStatus: { running: false, host: '0.0.0.0', port: 17846, lanUrls: [], sseClients: 0, activeProxySessions: 0, hasWillblock: false, error: '' },
+    webAppStatus: { running: false, host: '0.0.0.0', port: 17847, urls: [], lanUrls: [], tailscaleUrls: [], localUrl: '', authRequired: false, error: '' },
     lastProbeResults: [],
     loadingIcons: [],
+    updateState: null,
   };
   let refererAutoPopulated = false;
   let currentStreamInput = '';
   let lastLoadingIcon = '';
   let activeClutchAlert = null;
   let errorBannerTimer = null;
+  let webAppPairingCountdownTimer = null;
+  let activePairingCode = null;
+  let pairedDevicesCache = [];
   const centeredIconCache = new Map();
 
   function createRandomLoopAudioController(volume = 0.8) {
@@ -358,14 +432,48 @@
     });
   }
 
+  let loadingGeneration = 0;
+  let cancelledLoadingGeneration = -1;
+
+  function isCurrentLoading(gen) {
+    return Boolean(
+      loadingScreenEl &&
+      gen === loadingGeneration &&
+      cancelledLoadingGeneration !== gen &&
+      !loadingScreenEl.classList.contains('hidden')
+    );
+  }
+
   function updateLoadingMessage(msg) {
     if (!loadingMessageEl || !msg) return;
     loadingMessageEl.textContent = msg;
   }
 
+  function applySpinnerPicturePreference() {
+    const disabled = Boolean(state.settings?.disableLoadingSpinnerPictures);
+    document.documentElement.classList.toggle('spinner-pictures-disabled', disabled);
+    if (loadingSpinnerWrap) loadingSpinnerWrap.classList.toggle('hidden', disabled);
+  }
+
   async function showLoadingScreen(initialMessage) {
-    if (!loadingScreenEl) return;
+    loadingGeneration += 1;
+    const gen = loadingGeneration;
+    if (!loadingScreenEl) return gen;
     syncChromeHeight();
+    updateLoadingMessage(initialMessage || 'Finding stream...');
+    document.getElementById('scoreboard-toast')?.classList.add('hidden');
+    loadingScreenEl.classList.remove('hidden');
+    api.setStreamLoading?.(true)?.catch?.(() => {});
+    syncMenuMusic();
+    applySpinnerPicturePreference();
+    if (state.settings?.disableLoadingSpinnerPictures) {
+      if (loadingIconImg) {
+        loadingIconImg.removeAttribute('src');
+        loadingIconImg.classList.add('hidden');
+      }
+      return gen;
+    }
+
     if (!Array.isArray(state.loadingIcons) || state.loadingIcons.length === 0) {
       try {
         state.loadingIcons = await api.listLoadingIcons();
@@ -373,29 +481,58 @@
         state.loadingIcons = [];
       }
     }
+    if (!isCurrentLoading(gen)) return gen;
     const iconSrc = pickRandomLoadingIcon();
-    updateLoadingMessage(initialMessage || 'Finding stream...');
-    document.getElementById('scoreboard-toast')?.classList.add('hidden');
-    loadingScreenEl.classList.remove('hidden');
-    syncMenuMusic();
 
     if (loadingIconImg) {
       loadingIconImg.removeAttribute('src');
       loadingIconImg.classList.add('hidden');
       if (iconSrc) {
         const centeredSrc = await getCenteredIconSrc(iconSrc);
-        if (!loadingScreenEl.classList.contains('hidden')) {
+        if (isCurrentLoading(gen)) {
           loadingIconImg.src = centeredSrc;
           loadingIconImg.classList.remove('hidden');
         }
       }
     }
+    return gen;
   }
 
-  function hideLoadingScreen() {
+  function hideLoadingScreen(gen) {
+    if (gen !== undefined && gen !== loadingGeneration) return;
     loadingScreenEl?.classList.add('hidden');
+    api.setStreamLoading?.(false)?.catch?.(() => {});
     syncMenuMusic();
   }
+
+  function cancelLoadingScreen() {
+    if (!loadingScreenEl || loadingScreenEl.classList.contains('hidden')) return;
+    cancelledLoadingGeneration = loadingGeneration;
+    hideLoadingScreen(loadingGeneration);
+    try {
+      api.cancelFinder?.();
+    } catch {
+      // Ignore cancellation errors
+    }
+    try {
+      setFinderStatus('Search cancelled.');
+    } catch {
+      // Ignore if finder UI is unavailable
+    }
+  }
+
+  btnLoadingBack?.addEventListener('click', cancelLoadingScreen);
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape') return;
+      if (!loadingScreenEl || loadingScreenEl.classList.contains('hidden')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelLoadingScreen();
+    },
+    true
+  );
 
   function showError(msg, durationMs = 0) {
     clearTimeout(errorBannerTimer);
@@ -431,9 +568,48 @@
   const chromeObserver = new ResizeObserver(() => syncChromeHeight());
   chromeObserver.observe(chromeEl);
 
+  let tvServerPollTimer = null;
+
+  function stopTvServerPolling() {
+    if (tvServerPollTimer) {
+      clearInterval(tvServerPollTimer);
+      tvServerPollTimer = null;
+    }
+  }
+
+  function startTvServerPolling() {
+    stopTvServerPolling();
+    tvServerPollTimer = setInterval(async () => {
+      if (settingsScreen.classList.contains('hidden')) {
+        stopTvServerPolling();
+        return;
+      }
+      const activeSection = document.querySelector('.settings-section.active');
+      if (!activeSection || activeSection.id !== 'section-server') {
+        stopTvServerPolling();
+        return;
+      }
+      if (typeof api.getTvServerStatus === 'function') {
+        state.tvServerStatus = await api.getTvServerStatus();
+        renderTvServerStatus();
+      }
+    }, 3000);
+  }
+
   function switchSettingsSection(sectionName) {
     for (const btn of settingsNavBtns) {
       btn.classList.toggle('active', btn.dataset.section === sectionName);
+    }
+    if (sectionName === 'server') {
+      if (typeof api.getTvServerStatus === 'function') {
+        api.getTvServerStatus().then((st) => {
+          state.tvServerStatus = st;
+          renderTvServerStatus();
+        }).catch(() => {});
+      }
+      startTvServerPolling();
+    } else {
+      stopTvServerPolling();
     }
     for (const sec of settingsSections) {
       sec.classList.toggle('active', sec.id === `section-${sectionName}`);
@@ -562,8 +738,12 @@
       closeBtn.textContent = '×';
       closeBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        state.stream = await api.closeStreamSlot(slot.id);
-        renderStreamStatus();
+        try {
+          state.stream = await api.closeStreamSlot(slot.id);
+          renderStreamStatus();
+        } catch (err) {
+          showError(`Could not close stream: ${err?.message || String(err)}`, 5000);
+        }
       });
 
       pill.append(focusBtn, muteBtn, closeBtn);
@@ -602,10 +782,11 @@
       } else if (alreadyCorrected) {
         btnWrongReading.title = 'Correction logged for this reading — waiting for next 3s scan';
       } else {
-        const predName = focusedForShot.lastReadingLabel === 'ad' ? 'Ad' : 'NBA';
-        const fixName = focusedForShot.lastReadingLabel === 'ad' ? 'NBA' : 'Ad';
+        const gameName = focusedForShot.sportLabel || 'Game';
+        const predName = focusedForShot.lastReadingLabel === 'ad' ? 'Ad' : gameName;
+        const fixName = focusedForShot.lastReadingLabel === 'ad' ? gameName : 'Ad';
         const pct = Math.round((focusedForShot.lastReadingConfidence || 0) * 100);
-        btnWrongReading.title = `Last scan: ${predName} (${pct}%) — Click if wrong to save as ${fixName} (${mistakeKey})`;
+        btnWrongReading.title = `Last scan: ${predName} (${pct}%) �?" Click if wrong to save as ${fixName} (${mistakeKey})`;
       }
     }
     if (btnWillblockOverride) {
@@ -616,21 +797,26 @@
       btnWillblockOverride.classList.remove('is-ad-alert', 'is-override', 'is-pip-ready');
       if (eligible) {
         if (focusedSlot.gamePiPActive) {
-          btnWillblockOverride.textContent = 'Game Live • Back to Stream';
+          btnWillblockOverride.textContent = 'Game Live �?� Back to Stream';
           btnWillblockOverride.classList.add('is-pip-ready');
-          btnWillblockOverride.title = 'Return NBA stream to full screen (Esc / G)';
+          btnWillblockOverride.title = 'Return stream to full screen (Esc / G)';
         } else if (focusedSlot.willblockOverride) {
           btnWillblockOverride.textContent = 'Willblock: Override On';
           btnWillblockOverride.classList.add('is-override');
-          btnWillblockOverride.title = 'Resume Willblock ad detection for this NBA stream (Ctrl+B)';
+          btnWillblockOverride.title = 'Resume Willblock ad detection for this stream (Ctrl+B)';
         } else if (focusedSlot.adBlocked) {
           const pct = Math.round((focusedSlot.adConfidence || 0) * 100);
-          btnWillblockOverride.textContent = `Ad Muted (${pct}%) • Override`;
+          btnWillblockOverride.textContent = `Ad Muted (${pct}%) �?� Override`;
           btnWillblockOverride.classList.add('is-ad-alert');
           btnWillblockOverride.title = 'Temporarily show blocked stream (Ctrl+B)';
+          if (focusedSlot.adPipActive) {
+            btnWillblockOverride.textContent = `Ad in Corner (${pct}%) - Override`;
+            btnWillblockOverride.title = 'Blocked ad is playing in the corner PiP; temporarily show it full-screen (Ctrl+B)';
+          }
         } else {
-          btnWillblockOverride.textContent = 'Willblock: NBA On';
-          btnWillblockOverride.title = 'Toggle manual commercial override for this NBA stream (Ctrl+B)';
+          const sportName = focusedSlot.sportLabel || 'Sports';
+          btnWillblockOverride.textContent = `Willblock: ${sportName} On`;
+          btnWillblockOverride.title = 'Toggle manual commercial override for this stream (Ctrl+B)';
         }
       }
     }
@@ -937,6 +1123,55 @@
     }
   }
 
+  function renderWillblockSportsGrid(s) {
+    if (!willblockSportsGrid) return;
+    const sports = Array.isArray(state.willblock?.sports) ? state.willblock.sports : [];
+    const selected = s.willblockSports || {};
+    willblockSportsGrid.innerHTML = '';
+    for (const sport of sports) {
+      const label = document.createElement('label');
+      label.className = 'check';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.dataset.willblockSport = sport.id;
+      input.checked = selected[sport.id] !== false;
+      input.addEventListener('change', saveAdblockSettings);
+      const span = document.createElement('span');
+      span.textContent = sport.label;
+      label.append(input, span);
+      willblockSportsGrid.appendChild(label);
+    }
+    if (willblockModelNoteEl) {
+      const models = state.willblock?.sportModels || {};
+      const specific = sports.filter((sport) => models[sport.id]?.specific).map((sport) => sport.label);
+      const shared = sports.filter((sport) => !models[sport.id]?.specific).map((sport) => sport.label);
+      const parts = [];
+      if (specific.length) parts.push(`Sport-specific model: ${specific.join(', ')}.`);
+      if (shared.length) parts.push(`Shared fallback model: ${shared.join(', ')}. Log mistakes per sport and retrain to build dedicated models.`);
+      willblockModelNoteEl.textContent = parts.join(' ');
+    }
+  }
+
+  function renderTrainingSportSelect(s) {
+    if (!selTrainingSport) return;
+    const sports = Array.isArray(state.willblock?.sports) ? state.willblock.sports : [];
+    const currentOptions = Array.from(selTrainingSport.options).map((opt) => opt.value).join(',');
+    const nextOptions = sports.map((sport) => sport.id).join(',');
+    if (currentOptions !== nextOptions) {
+      selTrainingSport.innerHTML = '';
+      for (const sport of sports) {
+        const option = document.createElement('option');
+        option.value = sport.id;
+        option.textContent = `${sport.label}${state.willblock?.sportModels?.[sport.id]?.specific ? ' (dedicated model)' : ' (shared model)'}`;
+        selTrainingSport.appendChild(option);
+      }
+    }
+    const desired = s.trainingSport || 'basketball';
+    if (Array.from(selTrainingSport.options).some((opt) => opt.value === desired)) {
+      selTrainingSport.value = desired;
+    }
+  }
+
   function renderSettings() {
     const s = state.settings || {};
     chkBuiltinAdblock.checked = s.useBuiltinAdblock !== false;
@@ -957,10 +1192,15 @@
       chkWillblockMusic.checked = s.willblockMusicEnabled !== false;
       chkWillblockMusic.disabled = (selWillblockMode?.value || 'overlay') !== 'overlay';
     }
+    if (chkWillblockPipTransition) {
+      chkWillblockPipTransition.checked = s.willblockPipTransition !== false;
+    }
     if (selWillblockThreshold) {
       const threshVal = typeof s.willblockConfidenceThreshold === 'number' ? String(s.willblockConfidenceThreshold) : '0.6';
       selWillblockThreshold.value = threshVal;
     }
+    renderWillblockSportsGrid(s);
+    renderTrainingSportSelect(s);
     if (chkMenuMusic) {
       chkMenuMusic.checked = s.menuMusicEnabled !== false;
     }
@@ -1015,6 +1255,10 @@
     const autoExtractOn = s.autoExtractIframe !== false;
     chkAutoExtract.checked = autoExtractOn;
     chkBufferingPrompt.checked = s.bufferingFallbackPrompt !== false;
+    if (chkDisableLoadingSpinnerPictures) {
+      chkDisableLoadingSpinnerPictures.checked = s.disableLoadingSpinnerPictures === true;
+    }
+    applySpinnerPicturePreference();
 
     const p = s.proxy || {};
     const proxyOn = Boolean(p.enabled);
@@ -1031,6 +1275,7 @@
     chkApiEnabled.checked = apiCfg.enabled !== false;
     apiPortEl.value = String(apiCfg.port || 17845);
     apiTokenEl.value = apiCfg.token || '';
+    if (apiAllowedOriginsEl) apiAllowedOriginsEl.value = apiCfg.allowedOrigins || '';
     const rt = state.apiStatus || {};
     if (rt.running && rt.port) {
       apiEndpointLabelEl.textContent = `http://127.0.0.1:${rt.port}`;
@@ -1042,6 +1287,239 @@
       apiEndpointLabelEl.textContent = 'Disabled';
       apiNavPill.textContent = 'Off';
     }
+
+    const tvCfg = s.tvServer || {};
+    if (chkTvServerEnabled) chkTvServerEnabled.checked = Boolean(tvCfg.enabled);
+    if (tvServerHostEl) tvServerHostEl.value = tvCfg.host === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+    if (tvServerPortEl) tvServerPortEl.value = String(tvCfg.port || 17846);
+    if (tvServerTokenEl) tvServerTokenEl.value = tvCfg.token || '';
+    if (chkTvWillblock) chkTvWillblock.checked = tvCfg.allowWillblockClassify !== false;
+    if (chkTvClutch) chkTvClutch.checked = tvCfg.autoBroadcastClutch !== false;
+    const waCfg = s.webApp || {};
+    if (chkWebAppEnabled) chkWebAppEnabled.checked = Boolean(waCfg.enabled);
+    if (chkWebAppRequirePairing) chkWebAppRequirePairing.checked = waCfg.requirePairing !== false;
+    if (webAppHostEl) webAppHostEl.value = waCfg.host === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+    if (webAppPortEl) webAppPortEl.value = String(waCfg.port || 17847);
+    if (webAppTokenEl) webAppTokenEl.value = waCfg.token || '';
+    renderTvServerStatus();
+    renderWebAppStatus();
+  }
+
+  function renderServerNavPill() {
+    if (!serverNavPill) return;
+    const tv = state.tvServerStatus || {};
+    const web = state.webAppStatus || {};
+    if (tv.running && web.running) {
+      serverNavPill.textContent = 'TV+Web';
+      serverNavPill.classList.add('vpn-active');
+    } else if (tv.running) {
+      serverNavPill.textContent = `:${tv.port}`;
+      serverNavPill.classList.add('vpn-active');
+    } else if (web.running) {
+      serverNavPill.textContent = `:${web.port}`;
+      serverNavPill.classList.add('vpn-active');
+    } else if (tv.error || web.error) {
+      serverNavPill.textContent = 'Err';
+      serverNavPill.classList.remove('vpn-active');
+    } else {
+      serverNavPill.textContent = 'Off';
+      serverNavPill.classList.remove('vpn-active');
+    }
+  }
+
+  function renderTvServerStatus() {
+    const tv = state.tvServerStatus || {};
+    renderServerNavPill();
+    if (tvServerSseCountEl) tvServerSseCountEl.textContent = String(tv.sseClients || 0);
+    if (tvServerProxyCountEl) tvServerProxyCountEl.textContent = String(tv.activeProxySessions || 0);
+    if (tvServerStatusTextEl) {
+      if (tv.running) {
+        const wb = tv.hasWillblock ? 'Willblock AI Ready' : 'Willblock N/A';
+        const auth = tv.authRequired ? 'Token Auth ON' : 'Open LAN';
+        tvServerStatusTextEl.textContent = `Running on http://${tv.host}:${tv.port}  •  ${wb}  •  ${auth}`;
+      } else if (tv.error) {
+        tvServerStatusTextEl.textContent = `Error: ${tv.error}`;
+      } else {
+        tvServerStatusTextEl.textContent = 'Stopped (disabled by default)';
+      }
+    }
+    if (tvServerUrlsWrapEl && tvServerUrlsListEl) {
+      const urls = Array.isArray(tv.lanUrls) ? tv.lanUrls : [];
+      tvServerUrlsListEl.innerHTML = '';
+      if (tv.running && urls.length > 0) {
+        tvServerUrlsWrapEl.classList.remove('hidden');
+        for (const u of urls) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+          const code = document.createElement('code');
+          code.textContent = u;
+          code.style.cssText = 'flex:1;padding:6px 10px;border-radius:6px;background:var(--surface-2);';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'secondary-btn';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(u);
+              if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = `Copied ${u}`;
+            } catch {
+              if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = u;
+            }
+          });
+          row.appendChild(code);
+          row.appendChild(copyBtn);
+          tvServerUrlsListEl.appendChild(row);
+        }
+      } else {
+        tvServerUrlsWrapEl.classList.add('hidden');
+      }
+    }
+  }
+
+  function renderWebAppStatus() {
+    const web = state.webAppStatus || {};
+    if (webAppStatusTextEl) {
+      if (web.running) {
+        const tokenOn = web.tokenRequired ?? Boolean(web.authRequired && !web.pairingRequired);
+        const pairingOn = Boolean(web.pairingRequired);
+        const auth = tokenOn && pairingOn
+          ? 'Pairing + Token Required'
+          : pairingOn
+            ? 'Device Pairing Required'
+            : tokenOn
+              ? 'Token Auth ON'
+              : 'Open Access';
+        const bindText = web.loopbackOnly
+          ? 'Localhost only — switch Bind Address to LAN / Tailscale for network access'
+          : `Listening on ${web.host}:${web.port}`;
+        webAppStatusTextEl.textContent = `${bindText}  •  ${auth}`;
+      } else if (web.error) {
+        webAppStatusTextEl.textContent = `Error: ${web.error}`;
+      } else {
+        webAppStatusTextEl.textContent = 'Stopped (disabled by default)';
+      }
+    }
+    if (webAppUrlsWrapEl && webAppUrlsListEl) {
+      const urls = Array.isArray(web.urls) ? web.urls : [];
+      webAppUrlsListEl.innerHTML = '';
+      if (web.running && urls.length > 0) {
+        webAppUrlsWrapEl.classList.remove('hidden');
+        for (const entry of urls) {
+          const url = typeof entry === 'string' ? entry : entry.url;
+          if (!url) continue;
+          const label = typeof entry === 'string' ? 'URL' : (entry.label || entry.kind || 'URL');
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+          const badge = document.createElement('span');
+          badge.className = 'domain-badge';
+          badge.textContent = label;
+          badge.style.cssText = 'min-width:92px;text-align:center;';
+          const code = document.createElement('code');
+          code.textContent = url;
+          code.style.cssText = 'flex:1;padding:6px 10px;border-radius:6px;background:var(--surface-2);overflow-wrap:anywhere;';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'secondary-btn';
+          copyBtn.textContent = 'Copy';
+          copyBtn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(url);
+              if (webAppCopyHintEl) webAppCopyHintEl.textContent = `Copied ${url}`;
+            } catch {
+              if (webAppCopyHintEl) webAppCopyHintEl.textContent = url;
+            }
+          });
+          row.appendChild(badge);
+          row.appendChild(code);
+          row.appendChild(copyBtn);
+          webAppUrlsListEl.appendChild(row);
+        }
+      } else {
+        webAppUrlsWrapEl.classList.add('hidden');
+      }
+    }
+    renderServerNavPill();
+  }
+
+  function renderPairedDevices() {
+    if (!webAppPairedDevicesListEl) return;
+    webAppPairedDevicesListEl.innerHTML = '';
+    const devices = Array.isArray(pairedDevicesCache) ? pairedDevicesCache : [];
+    if (devices.length === 0) {
+      webAppPairedDevicesListEl.innerHTML = '<div class="empty-muted">No paired browsers yet.</div>';
+      return;
+    }
+    for (const device of devices) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;';
+      const info = document.createElement('div');
+      info.style.cssText = 'flex:1;min-width:0;';
+      const name = document.createElement('div');
+      name.style.cssText = 'font-weight:700;font-size:12px;';
+      name.textContent = device.name || 'Paired browser';
+      const meta = document.createElement('div');
+      meta.className = 'hint';
+      meta.style.margin = '0';
+      const created = device.createdAt ? new Date(device.createdAt).toLocaleString() : '';
+      const seen = device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString() : '';
+      meta.textContent = [created ? `Paired ${created}` : '', seen ? `Last seen ${seen}` : ''].filter(Boolean).join(' • ');
+      info.appendChild(name);
+      info.appendChild(meta);
+      const revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'danger-btn';
+      revokeBtn.textContent = 'Revoke';
+      revokeBtn.addEventListener('click', async () => {
+        const res = await api.revokePairedDevice(device.id);
+        if (res?.ok) {
+          pairedDevicesCache = Array.isArray(res.devices) ? res.devices : [];
+          if (res.webAppStatus) state.webAppStatus = res.webAppStatus;
+          renderPairedDevices();
+          renderWebAppStatus();
+          if (webAppPairingHintEl) webAppPairingHintEl.textContent = `Revoked ${device.name || 'device'}`;
+        }
+      });
+      row.appendChild(info);
+      row.appendChild(revokeBtn);
+      webAppPairedDevicesListEl.appendChild(row);
+    }
+  }
+
+  async function refreshPairedDevices() {
+    if (typeof api.listPairedDevices !== 'function') return;
+    try {
+      const res = await api.listPairedDevices();
+      if (res?.ok) {
+        pairedDevicesCache = Array.isArray(res.devices) ? res.devices : [];
+        if (res.webAppStatus) state.webAppStatus = res.webAppStatus;
+        renderPairedDevices();
+        renderWebAppStatus();
+      }
+    } catch {
+      // Ignore transient device-list errors.
+    }
+  }
+
+  function renderWebAppPairingCode() {
+    if (!webAppPairingCodeWrapEl || !webAppPairingCodeEl) return;
+    clearTimeout(webAppPairingCountdownTimer);
+    webAppPairingCountdownTimer = null;
+    if (!activePairingCode || activePairingCode.expiresAt <= Date.now()) {
+      activePairingCode = null;
+      webAppPairingCodeWrapEl.classList.add('hidden');
+      btnCancelPairingCode?.classList.add('hidden');
+      if (webAppPairingExpiryEl) webAppPairingExpiryEl.textContent = '';
+      return;
+    }
+    const remainingMs = activePairingCode.expiresAt - Date.now();
+    const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = String(totalSec % 60).padStart(2, '0');
+    webAppPairingCodeEl.textContent = activePairingCode.code;
+    if (webAppPairingExpiryEl) webAppPairingExpiryEl.textContent = `Expires in ${mins}:${secs}`;
+    webAppPairingCodeWrapEl.classList.remove('hidden');
+    btnCancelPairingCode?.classList.remove('hidden');
+    webAppPairingCountdownTimer = setTimeout(renderWebAppPairingCode, 1000);
   }
 
   function renderWillblockStatus() {
@@ -1064,17 +1542,39 @@
       }
     }
 
+    const selectedTrainingSport = selTrainingSport?.value || state.settings?.trainingSport || 'basketball';
     if (willblockTrainingStatsEl) {
-      const ts = state.willblock?.trainingStats || {};
+      const ts = state.willblock?.trainingStatsBySport?.[selectedTrainingSport] || state.willblock?.trainingStats || {};
       const gc = ts.gameCount || 0;
       const ac = ts.adCount || 0;
       const dirPart = ts.dir ? ` • ${ts.dir}` : '';
-      willblockTrainingStatsEl.textContent = `${gc} game • ${ac} ad${dirPart}`;
+      willblockTrainingStatsEl.textContent = `${selectedTrainingSport}: ${gc} game • ${ac} ad${dirPart}`;
+    }
+    if (willblockModelRegistryStatusEl) {
+      const registry = state.willblock?.modelRegistry || {};
+      const backupCount = Array.isArray(registry.backups?.[selectedTrainingSport])
+        ? registry.backups[selectedTrainingSport].length
+        : 0;
+      const modelEntry = registry.models?.[selectedTrainingSport] || null;
+      const metrics = modelEntry?.metrics || {};
+      const parts = [];
+      if (modelEntry?.updatedAt) parts.push(`Model version ${new Date(modelEntry.updatedAt).toLocaleString()}`);
+      if (metrics.valAcc != null) parts.push(`val acc ${Math.round(Number(metrics.valAcc) * 100)}%`);
+      else if (metrics.trainAcc != null) parts.push(`acc ${Math.round(Number(metrics.trainAcc) * 100)}%`);
+      const grouped = modelEntry?.videoGroupedEval;
+      if (grouped?.accuracy != null) {
+        parts.push(`video-grouped ${Math.round(Number(grouped.accuracy) * 100)}% (ECE ${grouped.ece ?? 'n/a'})`);
+      }
+      if (metrics.samplesUsed != null) parts.push(`${metrics.samplesUsed} samples`);
+      parts.push(backupCount > 0 ? `${backupCount} rollback backup(s) available` : 'No rollback backups yet');
+      const telemetry = state.willblock?.telemetry?.sports?.[selectedTrainingSport];
+      if (telemetry?.wrongReads) parts.push(`${telemetry.wrongReads} logged wrong read(s)`);
+      willblockModelRegistryStatusEl.textContent = parts.join(' • ');
     }
 
     if (!willblockStatusTextEl) return;
     if (!modelReady) {
-      willblockStatusTextEl.textContent = 'Model file (nba_vs_ad.onnx) not found';
+      willblockStatusTextEl.textContent = 'No Willblock ONNX model found (expected nba_vs_ad.onnx or a sport model)';
       return;
     }
     if (!enabled) {
@@ -1082,17 +1582,18 @@
       return;
     }
     if (nbaSlots.length === 0) {
-      willblockStatusTextEl.textContent = 'Model ready (NBA broadcasts)';
+      willblockStatusTextEl.textContent = 'Model ready (basketball, soccer/football and more sports)';
       return;
     }
     const summary = nbaSlots
       .map((s) => {
-        if (s.willblockOverride) return `${s.label}: Override`;
-        if (s.adBlocked) return `${s.label}: Ad (${Math.round((s.adConfidence || 0) * 100)}%)`;
+        const name = s.sportLabel ? `${s.label} [${s.sportLabel}]` : s.label;
+        if (s.willblockOverride) return `${name}: Override`;
+        if (s.adBlocked) return `${name}: Ad (${Math.round((s.adConfidence || 0) * 100)}%)`;
         const gamePct = s.adConfidence > 0 ? `${Math.round((1 - s.adConfidence) * 100)}% game` : 'Watching';
-        return `${s.label}: ${gamePct}`;
+        return `${name}: ${gamePct}`;
       })
-      .join(' • ');
+      .join(' �?� ');
     willblockStatusTextEl.textContent = summary;
   }
 
@@ -1284,6 +1785,8 @@
 
   function renderSources() {
     const sources = state.sources || [];
+    const autoCheckbox = document.getElementById('automatic-sources');
+    if (autoCheckbox && state.automaticSources !== undefined) autoCheckbox.checked = state.automaticSources;
     sourceCountEl.textContent = String(sources.length);
     sourceListEl.innerHTML = '';
 
@@ -1313,7 +1816,7 @@
       meta.className = 'preset-meta';
       const nameEl = document.createElement('div');
       nameEl.className = 'preset-name';
-      nameEl.textContent = src.name;
+      nameEl.textContent = src.name + (src.automatic ? ' (FMHY)' : '');
       const subEl = document.createElement('div');
       subEl.className = 'preset-sub';
       subEl.textContent = src.url;
@@ -1328,7 +1831,7 @@
 
       const delBtn = document.createElement('button');
       delBtn.className = 'danger-btn';
-      delBtn.textContent = 'Remove';
+      delBtn.textContent = src.automatic ? 'Disable' : 'Remove';
       delBtn.addEventListener('click', async () => {
         const res = await api.deleteSource(src.id);
         state.sources = res.sources;
@@ -1341,6 +1844,14 @@
       sourceListEl.appendChild(item);
     }
   }
+
+  document.getElementById('automatic-sources')?.addEventListener('change', async event => {
+    const result = await api.setAutomaticSources(event.target.checked);
+    state.automaticSources = result.enabled;
+    state.sources = result.sources;
+    renderSources();
+    setFinderStatus(result.error || 'Source preferences saved.', Boolean(result.error));
+  });
 
   advReferer.addEventListener('input', () => {
     refererAutoPopulated = false;
@@ -1478,18 +1989,18 @@
       const bitrateText = item.ok
         ? item.bitrateBps > 0
           ? `${item.bitrateLabel}${estTag}`
-          : 'Bitrate N/A'
+          : item.qualityChecked ? 'Bitrate unavailable' : 'Checking quality…'
         : item.error || 'Failed';
 
       const bitrateBadge = document.createElement('span');
       bitrateBadge.className = item.ok ? 'bitrate-badge' : 'fail-badge';
-      bitrateBadge.textContent = [bitrateText, resText].filter(Boolean).join(' • ');
+      bitrateBadge.textContent = [bitrateText, resText, item.ok && item.stability != null ? 'Stability ' + item.stability + '/100' : ''].filter(Boolean).join(' • ');
       title.appendChild(bitrateBadge);
 
-      if (bestItem && item.index === bestItem.index && item.ok) {
+      if (bestItem && item.embedUrl === bestItem.embedUrl && item.ok) {
         const badge = document.createElement('span');
         badge.className = 'best-badge';
-        badge.textContent = 'Highest / Active';
+        badge.textContent = 'Recommended / Active';
         title.appendChild(badge);
       }
 
@@ -1507,7 +2018,12 @@
       const watchBtn = document.createElement('button');
       watchBtn.className = 'primary-btn';
       watchBtn.textContent = 'Watch';
+      if (!item.ok) {
+        watchBtn.disabled = true;
+        watchBtn.title = item.error || 'Stream is not playable.';
+      }
       watchBtn.addEventListener('click', () => {
+        if (!item.ok) return;
         applyExtractedCandidate({ url: item.embedUrl }, item.referer);
         launchStream({
           ...gatherStreamPayload(),
@@ -1515,6 +2031,9 @@
           sourcePageUrl: item.rawInput || '',
           keepFallbackQueue: true,
           probeMeta: {
+            manifestUrl: item.manifestUrl || '',
+            manifestHeaders: item.manifestHeaders || null,
+            kind: item.kind || '',
             bitrateBps: item.bitrateBps || 0,
             width: item.width || 0,
             height: item.height || 0,
@@ -1536,7 +2055,7 @@
   async function probeAndWatchBest(items, rawManualReferer) {
     showError('');
     extractorPanel.classList.add('hidden');
-    await showLoadingScreen(`Probing 0/${items.length}...`);
+    const loadGen = await showLoadingScreen(`Probing 0/${items.length}...`);
 
     try {
       const res = await api.probeBestStream({
@@ -1544,6 +2063,7 @@
         referer: rawManualReferer,
         autoExtract: chkAutoExtract.checked,
       });
+      if (!isCurrentLoading(loadGen)) return { ok: false, cancelled: true };
 
       if (!res.ok || !res.best) {
         if (res.results && res.results.length > 0) {
@@ -1555,11 +2075,15 @@
 
       applyExtractedCandidate({ url: res.best.embedUrl }, res.best.referer);
       await setSettingsScreenOpen(false);
+      if (!isCurrentLoading(loadGen)) return { ok: false, cancelled: true };
       await launchStream({
         ...gatherStreamPayload(),
         label: res.best.shortTitle || '',
         sourcePageUrl: res.best.rawInput || '',
         probeMeta: {
+          manifestUrl: res.best.manifestUrl || '',
+          manifestHeaders: res.best.manifestHeaders || null,
+          kind: res.best.kind || '',
           bitrateBps: res.best.bitrateBps || 0,
           width: res.best.width || 0,
           height: res.best.height || 0,
@@ -1567,7 +2091,7 @@
       });
       renderProbeResults(res.results, res.best);
     } finally {
-      hideLoadingScreen();
+      hideLoadingScreen(loadGen);
       syncChromeHeight();
     }
   }
@@ -1593,7 +2117,7 @@
 
     showError('');
     extractorPanel.classList.add('hidden');
-    await showLoadingScreen('Extracting stream...');
+    const loadGen = await showLoadingScreen('Extracting stream...');
 
     try {
       const res = await api.extractIframes({
@@ -1601,6 +2125,7 @@
         referer: inspectReferer,
         skipIfDirectPlayer: true,
       });
+      if (!isCurrentLoading(loadGen)) return;
 
       if (res.ok && res.candidates && res.candidates.length > 0) {
         const hasClearWinner =
@@ -1632,7 +2157,7 @@
 
       await launchStream(payload);
     } finally {
-      hideLoadingScreen();
+      hideLoadingScreen(loadGen);
       syncChromeHeight();
     }
   }
@@ -1648,8 +2173,12 @@
 
   btnLayoutToggle?.addEventListener('click', async () => {
     const nextMode = state.stream?.layoutMode === 'focus' ? 'grid' : 'focus';
-    state.stream = await api.setStreamLayout(nextMode);
-    renderStreamStatus();
+    try {
+      state.stream = await api.setStreamLayout(nextMode);
+      renderStreamStatus();
+    } catch (err) {
+      showError(`Could not change layout: ${err?.message || String(err)}`, 5000);
+    }
   });
 
   btnChatToggle?.addEventListener('click', async () => {
@@ -1675,11 +2204,15 @@
     }
     if (res.stats && state.willblock) {
       state.willblock.trainingStats = res.stats;
+      if (res.sport) {
+        state.willblock.trainingStatsBySport = state.willblock.trainingStatsBySport || {};
+        state.willblock.trainingStatsBySport[res.sport] = res.stats;
+      }
       renderWillblockStatus();
     }
     if (btnWrongReading) {
       clearTimeout(wrongFlashTimer);
-      const savedAs = res.label === 'ad' ? 'Ad' : 'NBA';
+      const savedAs = res.label === 'ad' ? 'Ad' : (res.sportLabel || 'Game');
       btnWrongReading.textContent = `Saved ${savedAs}`;
       btnWrongReading.classList.add('active');
       wrongFlashTimer = setTimeout(() => {
@@ -1746,18 +2279,57 @@
     renderSettings();
     renderStreamStatus();
   });
-  btnOpenTrainingDir?.addEventListener('click', () => api.openWillblockTrainingDir());
+  btnOpenTrainingDir?.addEventListener('click', () => api.openWillblockTrainingDir(selTrainingSport?.value || 'basketball'));
+  btnRollbackModel?.addEventListener('click', async () => {
+    if (!btnRollbackModel) return;
+    const trainingSport = selTrainingSport?.value || state.settings?.trainingSport || 'basketball';
+    const sportLabel = selTrainingSport?.selectedOptions?.[0]?.textContent || trainingSport;
+    btnRollbackModel.disabled = true;
+    btnRollbackModel.textContent = 'Rolling back...';
+    if (willblockRetrainStatusEl) willblockRetrainStatusEl.textContent = `Restoring previous ${sportLabel} model...`;
+    try {
+      const res = await api.rollbackWillblockModel(trainingSport);
+      if (!res?.ok) {
+        if (willblockRetrainStatusEl) willblockRetrainStatusEl.textContent = res?.error || 'Rollback failed.';
+        return;
+      }
+      if (state.willblock) {
+        state.willblock.modelRegistry = res.registry || state.willblock.modelRegistry;
+        state.willblock.telemetry = res.telemetry || state.willblock.telemetry;
+      }
+      if (willblockRetrainStatusEl) {
+        willblockRetrainStatusEl.textContent = `Rolled back ${res.sportLabel || sportLabel} to backup ${res.backupId}. Reloaded live.`;
+      }
+      renderWillblockStatus();
+    } catch (err) {
+      if (willblockRetrainStatusEl) willblockRetrainStatusEl.textContent = err?.message || String(err);
+    } finally {
+      btnRollbackModel.disabled = false;
+      btnRollbackModel.textContent = 'Rollback Last Model';
+    }
+  });
   btnRetrainModel?.addEventListener('click', async () => {
     if (!btnRetrainModel) return;
+    const trainingSport = selTrainingSport?.value || state.settings?.trainingSport || 'basketball';
+    const sportLabel = selTrainingSport?.selectedOptions?.[0]?.textContent || trainingSport;
     btnRetrainModel.disabled = true;
     btnRetrainModel.textContent = 'Retraining...';
     if (willblockRetrainStatusEl) {
-      willblockRetrainStatusEl.textContent = 'Fine-tuning nba_vs_ad on logged mistakes & exporting ONNX...';
+      willblockRetrainStatusEl.textContent = `Fine-tuning ${sportLabel} on logged mistakes & exporting ONNX...`;
     }
     try {
-      const res = await api.retrainWillblockModel();
+      const res = await api.retrainWillblockModel(trainingSport);
       if (res?.stats && state.willblock) {
         state.willblock.trainingStats = res.stats;
+        if (res.registry) state.willblock.modelRegistry = res.registry;
+        if (res.telemetry) state.willblock.telemetry = res.telemetry;
+        if (res.sport) {
+          state.willblock.trainingStatsBySport = state.willblock.trainingStatsBySport || {};
+          state.willblock.trainingStatsBySport[res.sport] = res.stats;
+          state.willblock.sportModels = state.willblock.sportModels || {};
+          state.willblock.sportModels[res.sport] = { ready: true, specific: true, file: `${res.sport}_vs_ad.onnx` };
+        }
+        renderSettings();
         renderWillblockStatus();
       }
       if (!res?.ok) {
@@ -1766,9 +2338,12 @@
         }
         return;
       }
-      const accPct = typeof res.trainAcc === 'number' ? `${Math.round(res.trainAcc * 100)}%` : 'OK';
+      const valAccuracy = res.valAcc ?? res.trainAcc;
+      const accPct = typeof valAccuracy === 'number' ? `${Math.round(valAccuracy * 100)}%` : 'OK';
       if (willblockRetrainStatusEl) {
-        willblockRetrainStatusEl.textContent = `Model updated & reloaded live! (${res.samplesUsed} samples, ${res.epochs} epochs, acc ${accPct}, loss ${res.finalLoss})`;
+        const split = res.splitStrategy ? `, ${res.splitStrategy} split` : '';
+        const ece = typeof res.valEce === 'number' ? `, ECE ${res.valEce}` : '';
+        willblockRetrainStatusEl.textContent = `Model updated & reloaded live! (${res.samplesUsed} samples, ${res.epochs} epochs, val acc ${accPct}${split}${ece}, loss ${res.finalLoss})`;
       }
     } catch (err) {
       if (willblockRetrainStatusEl) {
@@ -1794,10 +2369,14 @@
 
   btnAddStream?.addEventListener('click', async () => {
     const nextOpen = !Boolean(state.stream?.sideDrawerOpen);
-    state.stream = await api.setMultistreamDrawer({ open: nextOpen, width: 340 });
-    renderStreamStatus();
-    if (nextOpen) {
-      window.WillStreamScoreboard?.openMultistreamDrawer?.();
+    try {
+      state.stream = await api.setMultistreamDrawer({ open: nextOpen, width: 340 });
+      renderStreamStatus();
+      if (nextOpen) {
+        window.WillStreamScoreboard?.openMultistreamDrawer?.();
+      }
+    } catch (err) {
+      showError(`Could not ${nextOpen ? 'open' : 'close'} multistream drawer: ${err?.message || String(err)}`, 5000);
     }
   });
 
@@ -1818,6 +2397,38 @@
   chkBufferingPrompt.addEventListener('change', async () => {
     state.settings = await api.updateSettings({ bufferingFallbackPrompt: chkBufferingPrompt.checked });
     renderSettings();
+  });
+  chkDisableLoadingSpinnerPictures?.addEventListener('change', async () => {
+    state.settings = await api.updateSettings({
+      disableLoadingSpinnerPictures: chkDisableLoadingSpinnerPictures.checked,
+    });
+    renderSettings();
+  });
+  btnCheckUpdates?.addEventListener('click', async () => {
+    renderUpdateState({ ...(state.updateState || {}), checking: true, error: '' });
+    try {
+      const next = await api.checkForUpdates();
+      if (next) renderUpdateState(next);
+    } catch (err) {
+      renderUpdateState({ ...(state.updateState || {}), checking: false, error: err?.message || String(err) });
+    }
+  });
+  btnInstallUpdate?.addEventListener('click', () => btnUpdateInstall?.click());
+  btnUpdateInstall?.addEventListener('click', async () => {
+    if (!state.updateState?.available || state.updateState?.updating) return;
+    try {
+      await api.installUpdate();
+    } catch (err) {
+      renderUpdateState({ ...(state.updateState || {}), updating: false, error: err?.message || String(err) });
+    }
+  });
+  btnUpdateDismiss?.addEventListener('click', async () => {
+    try {
+      await api.dismissUpdate();
+    } catch {
+      // Ignore dismiss failures.
+    }
+    renderUpdateState({ ...(state.updateState || {}), available: false });
   });
   btnMute.addEventListener('click', () => api.setMuted(!state.stream.isMuted));
   chkMuted.addEventListener('change', () => api.setMuted(chkMuted.checked));
@@ -2030,6 +2641,28 @@
     finderStatusEl.classList.toggle('error', Boolean(isError));
   }
 
+  function renderFinderDiagnostics(report) {
+    if (!finderDiagnosticPanel || !finderDiagnosticOutput) return;
+    if (!report) {
+      finderDiagnosticPanel.classList.add('hidden');
+      finderDiagnosticOutput.textContent = '';
+      return;
+    }
+    finderDiagnosticOutput.textContent = JSON.stringify(report, null, 2);
+    finderDiagnosticPanel.classList.remove('hidden');
+  }
+
+  btnCopyFinderDiagnostics?.addEventListener('click', async () => {
+    const text = finderDiagnosticOutput?.textContent || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setFinderStatus('Diagnostic report copied.');
+    } catch {
+      setFinderStatus('Could not copy the diagnostic report.', true);
+    }
+  });
+
   async function addSourceSite() {
     setFinderStatus('');
     const res = await api.saveSource({
@@ -2067,6 +2700,7 @@
       enabled: chkApiEnabled.checked,
       port: apiPortEl.value.trim(),
       token: apiTokenEl.value.trim(),
+      allowedOrigins: apiAllowedOriginsEl?.value.trim() || '',
     });
     if (!res.ok) {
       apiStatusHint.textContent = res.error || 'Failed to update API.';
@@ -2092,6 +2726,204 @@
       apiStatusHint.textContent = `POST http://127.0.0.1:${port}/api/find`;
     }
   });
+
+  async function applyTvServerSettings() {
+    if (!tvServerSaveHintEl) return;
+    tvServerSaveHintEl.textContent = 'Applying…';
+    const res = await api.updateTvServerSettings({
+      enabled: Boolean(chkTvServerEnabled?.checked),
+      host: tvServerHostEl?.value || '0.0.0.0',
+      port: tvServerPortEl?.value.trim() || '17846',
+      token: tvServerTokenEl?.value.trim() || '',
+      allowWillblockClassify: Boolean(chkTvWillblock?.checked),
+      autoBroadcastClutch: Boolean(chkTvClutch?.checked),
+    });
+    if (!res.ok) {
+      tvServerSaveHintEl.textContent = res.error || 'Failed to update TV Server.';
+      if (res.tvServerStatus) {
+        state.tvServerStatus = res.tvServerStatus;
+        renderTvServerStatus();
+      }
+      return;
+    }
+    state.settings = res.settings;
+    state.tvServerStatus = res.tvServerStatus;
+    renderSettings();
+    if (res.tvServerStatus?.running) {
+      tvServerSaveHintEl.textContent = `Running on http://${res.tvServerStatus.host}:${res.tvServerStatus.port}`;
+    } else if (res.tvServerStatus?.error) {
+      tvServerSaveHintEl.textContent = `Error: ${res.tvServerStatus.error}`;
+    } else {
+      tvServerSaveHintEl.textContent = 'TV Server stopped';
+    }
+  }
+
+  if (btnSaveTvServer) {
+    btnSaveTvServer.addEventListener('click', applyTvServerSettings);
+  }
+  if (chkTvServerEnabled) {
+    chkTvServerEnabled.addEventListener('change', applyTvServerSettings);
+  }
+  if (btnRefreshTvServer) {
+    btnRefreshTvServer.addEventListener('click', async () => {
+      state.tvServerStatus = await api.getTvServerStatus();
+      renderTvServerStatus();
+      if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = 'Status refreshed';
+    });
+  }
+  if (btnCopyTvUrl) {
+    btnCopyTvUrl.addEventListener('click', async () => {
+      const urls = state.tvServerStatus?.lanUrls || [];
+      const primary = urls.find((u) => u.includes('192.168.') || u.includes('10.')) || urls[0];
+      if (!primary) {
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = 'Start the TV Server first';
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(primary);
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = `Copied ${primary}`;
+      } catch {
+        if (tvServerCopyHintEl) tvServerCopyHintEl.textContent = primary;
+      }
+    });
+  }
+  if (btnGenerateTvToken) {
+    btnGenerateTvToken.addEventListener('click', () => {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (tvServerTokenEl) {
+        tvServerTokenEl.value = token;
+        tvServerTokenEl.type = 'text';
+      }
+      if (btnToggleTvToken) btnToggleTvToken.textContent = 'Hide';
+      if (tvServerSaveHintEl) tvServerSaveHintEl.textContent = 'Generated token — click Save & Apply';
+    });
+  }
+  if (btnToggleTvToken && tvServerTokenEl) {
+    btnToggleTvToken.addEventListener('click', () => {
+      const isHidden = tvServerTokenEl.type === 'password';
+      tvServerTokenEl.type = isHidden ? 'text' : 'password';
+      btnToggleTvToken.textContent = isHidden ? 'Hide' : 'Show';
+    });
+  }
+
+  async function applyWebAppSettings() {
+    if (!webAppSaveHintEl) return;
+    webAppSaveHintEl.textContent = 'Applying…';
+    const res = await api.updateWebAppSettings({
+      enabled: Boolean(chkWebAppEnabled?.checked),
+      host: webAppHostEl?.value || '0.0.0.0',
+      port: webAppPortEl?.value.trim() || '17847',
+      token: webAppTokenEl?.value.trim() || '',
+      requirePairing: Boolean(chkWebAppRequirePairing?.checked),
+    });
+    if (!res.ok) {
+      webAppSaveHintEl.textContent = res.error || 'Failed to update Web App.';
+      if (res.webAppStatus) {
+        state.webAppStatus = res.webAppStatus;
+        renderWebAppStatus();
+      }
+      return;
+    }
+    state.settings = res.settings;
+    state.webAppStatus = res.webAppStatus;
+    renderSettings();
+    renderStreamStatus();
+    if (res.webAppStatus?.running) {
+      const shareUrl = res.webAppStatus.localUrl
+        || `http://${res.webAppStatus.host}:${res.webAppStatus.port}`;
+      webAppSaveHintEl.textContent = `Running • ${shareUrl}`;
+    } else if (res.webAppStatus?.error) {
+      webAppSaveHintEl.textContent = `Error: ${res.webAppStatus.error}`;
+    } else {
+      webAppSaveHintEl.textContent = 'Web App stopped';
+    }
+  }
+
+  if (btnSaveWebApp) {
+    btnSaveWebApp.addEventListener('click', applyWebAppSettings);
+  }
+  if (chkWebAppEnabled) {
+    chkWebAppEnabled.addEventListener('change', applyWebAppSettings);
+  }
+  if (chkWebAppRequirePairing) {
+    chkWebAppRequirePairing.addEventListener('change', applyWebAppSettings);
+  }
+  if (btnCreatePairingCode) {
+    btnCreatePairingCode.addEventListener('click', async () => {
+      const res = await api.createWebAppPairingCode();
+      if (!res?.ok) {
+        if (webAppPairingHintEl) webAppPairingHintEl.textContent = res?.error || 'Could not create pairing code.';
+        return;
+      }
+      activePairingCode = { code: res.code, expiresAt: res.expiresAt };
+      pairedDevicesCache = Array.isArray(res.devices) ? res.devices : pairedDevicesCache;
+      if (res.webAppStatus) state.webAppStatus = res.webAppStatus;
+      renderWebAppPairingCode();
+      renderPairedDevices();
+      if (webAppPairingHintEl) webAppPairingHintEl.textContent = 'Enter this code in the browser Web App.';
+    });
+  }
+  if (btnCancelPairingCode) {
+    btnCancelPairingCode.addEventListener('click', async () => {
+      await api.cancelWebAppPairingCode?.();
+      activePairingCode = null;
+      renderWebAppPairingCode();
+      if (webAppPairingHintEl) webAppPairingHintEl.textContent = 'Pairing code cancelled.';
+    });
+  }
+  if (btnRefreshWebApp) {
+    btnRefreshWebApp.addEventListener('click', async () => {
+      state.webAppStatus = await api.getWebAppStatus();
+      await refreshPairedDevices();
+      renderWebAppStatus();
+      renderStreamStatus();
+      if (webAppSaveHintEl) webAppSaveHintEl.textContent = 'Web App status refreshed';
+    });
+  }
+  if (btnCopyWebAppUrl) {
+    btnCopyWebAppUrl.addEventListener('click', async () => {
+      const urls = state.webAppStatus?.urls || [];
+      const entries = urls.map((entry) => (typeof entry === 'string' ? { url: entry, kind: 'lan' } : entry));
+      const primary =
+        entries.find((entry) => entry.kind === 'lan')?.url
+        || entries.find((entry) => entry.kind === 'tailscale')?.url
+        || entries.find((entry) => entry.kind === 'local')?.url
+        || state.webAppStatus?.localUrl
+        || '';
+      if (!primary) {
+        if (webAppCopyHintEl) webAppCopyHintEl.textContent = 'Enable the Web App first';
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(primary);
+        if (webAppCopyHintEl) webAppCopyHintEl.textContent = `Copied ${primary}`;
+      } catch {
+        if (webAppCopyHintEl) webAppCopyHintEl.textContent = primary;
+      }
+    });
+  }
+  if (btnGenerateWebAppToken) {
+    btnGenerateWebAppToken.addEventListener('click', () => {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      if (webAppTokenEl) {
+        webAppTokenEl.value = token;
+        webAppTokenEl.type = 'text';
+      }
+      if (btnToggleWebAppToken) btnToggleWebAppToken.textContent = 'Hide';
+      if (webAppSaveHintEl) webAppSaveHintEl.textContent = 'Generated token — click Save & Apply';
+    });
+  }
+  if (btnToggleWebAppToken && webAppTokenEl) {
+    btnToggleWebAppToken.addEventListener('click', () => {
+      const isHidden = webAppTokenEl.type === 'password';
+      webAppTokenEl.type = isHidden ? 'text' : 'password';
+      btnToggleWebAppToken.textContent = isHidden ? 'Hide' : 'Show';
+    });
+  }
 
   function setVpnStatus(text, variant = '') {
     vpnStatusText.textContent = text;
@@ -2250,6 +3082,12 @@
   });
 
   async function saveAdblockSettings() {
+    const willblockSports = {};
+    for (const input of Array.from(willblockSportsGrid?.querySelectorAll('[data-willblock-sport]') || [])) {
+      if (input.dataset.willblockSport) {
+        willblockSports[input.dataset.willblockSport] = Boolean(input.checked);
+      }
+    }
     const updated = await api.updateSettings({
       useBuiltinAdblock: chkBuiltinAdblock.checked,
       useCommunityLists: chkCommunityLists.checked,
@@ -2261,9 +3099,11 @@
       willblockEnabled: chkWillblockEnabled ? chkWillblockEnabled.checked : true,
       willblockMode: selWillblockMode ? selWillblockMode.value : 'overlay',
       willblockMusicEnabled: chkWillblockMusic ? chkWillblockMusic.checked : true,
+      willblockPipTransition: chkWillblockPipTransition ? chkWillblockPipTransition.checked : true,
       willblockConfidenceThreshold: selWillblockThreshold
         ? Number.parseFloat(selWillblockThreshold.value) || 0.6
         : 0.6,
+      ...(Object.keys(willblockSports).length ? { willblockSports } : {}),
       customRulesText: customRulesEl.value,
     });
     if (typeof updated.willblockVideoCount === 'number' && state.willblock) {
@@ -2292,7 +3132,13 @@
   chkWillblockEnabled?.addEventListener('change', saveAdblockSettings);
   selWillblockMode?.addEventListener('change', saveAdblockSettings);
   chkWillblockMusic?.addEventListener('change', saveAdblockSettings);
+  chkWillblockPipTransition?.addEventListener('change', saveAdblockSettings);
   selWillblockThreshold?.addEventListener('change', saveAdblockSettings);
+  selTrainingSport?.addEventListener('change', async () => {
+    state.settings = await api.updateSettings({ trainingSport: selTrainingSport.value });
+    renderSettings();
+    renderStreamStatus();
+  });
   btnSaveRules.addEventListener('click', saveAdblockSettings);
 
   btnSyncLists.addEventListener('click', async () => {
@@ -2391,7 +3237,32 @@
 
   api.onStreamStatus((stream) => {
     state.stream = stream;
+    if (stream?.url && Array.isArray(state.lastProbeResults)) {
+      const index = state.lastProbeResults.findIndex((item) => item.embedUrl === stream.url && item.ok);
+      if (index >= 0) {
+        const current = state.lastProbeResults[index];
+        const higherBitrate = stream.bitrateBps > 0 && stream.bitrateBps > (current.bitrateBps || 0);
+        const missingDims = stream.videoWidth > 0 && stream.videoHeight > 0 && (!current.width || !current.height);
+        if (higherBitrate || missingDims) {
+          const results = state.lastProbeResults.slice();
+          results[index] = {
+            ...current,
+            ...(higherBitrate
+              ? { bitrateBps: stream.bitrateBps, bitrateLabel: stream.bitrateLabel, estimated: true }
+              : {}),
+            width: stream.videoWidth || current.width,
+            height: stream.videoHeight || current.height,
+          };
+          renderProbeResults(results, results[index]);
+        }
+      }
+    }
     renderStreamStatus();
+    window.WillStreamScoreboard?.syncStreamState?.();
+  });
+
+  api.onStreamDiagnostic?.((diagnostic) => {
+    renderFinderDiagnostics(diagnostic);
   });
 
   api.onWillblockSampleSaved?.((res) => {
@@ -2490,6 +3361,55 @@
     }
   });
 
+  function buildPlayableCandidates(res) {
+    const list = [];
+    const seen = new Set();
+    const push = (candidate) => {
+      if (!candidate?.embedUrl || seen.has(candidate.embedUrl)) return;
+      seen.add(candidate.embedUrl);
+      list.push(candidate);
+    };
+    push(res?.best);
+    for (const candidate of Array.isArray(res?.results) ? res.results : []) {
+      if (candidate?.ok) push(candidate);
+    }
+    return list;
+  }
+
+  async function launchWithFailover({ res, payloadBase, loadGen, onAttempt }) {
+    const candidates = buildPlayableCandidates(res);
+    const maxAttempts = Math.min(3, candidates.length);
+    let launchRes = null;
+    let chosen = null;
+    let lastError = '';
+    for (let idx = 0; idx < maxAttempts; idx += 1) {
+      if (!isCurrentLoading(loadGen)) return { launchRes: { ok: false, cancelled: true }, chosen: null };
+      const candidate = candidates[idx];
+      if (typeof onAttempt === 'function') onAttempt(idx, maxAttempts, candidate);
+      applyExtractedCandidate({ url: candidate.embedUrl }, candidate.referer);
+      launchRes = await launchStream({
+        ...gatherStreamPayload(),
+        ...payloadBase,
+        sourcePageUrl: candidate.rawInput || payloadBase.sourcePageUrl || res.best?.rawInput || '',
+        probeMeta: {
+          manifestUrl: candidate.manifestUrl || '',
+          manifestHeaders: candidate.manifestHeaders || null,
+          kind: candidate.kind || '',
+          bitrateBps: candidate.bitrateBps || 0,
+          width: candidate.width || 0,
+          height: candidate.height || 0,
+        },
+      });
+      if (launchRes && launchRes.ok) {
+        chosen = candidate;
+        break;
+      }
+      lastError = launchRes?.error || `Stream failed to load (${candidate.siteName || candidate.embedUrl})`;
+    }
+    if (!launchRes) launchRes = { ok: false, error: lastError || 'No playable streams found.' };
+    return { launchRes, chosen, attempts: maxAttempts };
+  }
+
   window.WillStreamPlayer = {
     openSettings(sectionName) {
       return setSettingsScreenOpen(true, sectionName);
@@ -2511,10 +3431,13 @@
       const matchup = game?.awayTeam?.tricode && game?.homeTeam?.tricode
         ? `${game.awayTeam.tricode} @ ${game.homeTeam.tricode}`
         : keywords;
-      await showLoadingScreen(`Finding stream for ${matchup}...`);
+      const loadGen = await showLoadingScreen(`Finding stream for ${matchup}...`);
 
       try {
-        const res = await api.searchAndProbeSources({ keywords });
+        const matchGroups = game && !game.eventOnly ? [game.awayTeam, game.homeTeam].map(team => [team?.name, team?.city, team?.tricode].filter(Boolean)) : [];
+        const res = await api.searchAndProbeSources({ keywords, matchGroups, league: game?.league || '' });
+        if (!isCurrentLoading(loadGen)) return { ok: false, cancelled: true };
+        renderFinderDiagnostics(res?.diagnostics);
         if (!res || !res.ok || !res.best) {
           if (res?.results && res.results.length > 0) {
             renderProbeResults(res.results, null);
@@ -2524,81 +3447,124 @@
         }
 
         updateLoadingMessage(`Loading ${matchup} stream...`);
-        applyExtractedCandidate({ url: res.best.embedUrl }, res.best.referer);
-        const launchRes = await launchStream({
-          ...gatherStreamPayload(),
-          append: Boolean(options.append),
-          league: game?.league || '',
-          gameId: game?.gameId || '',
-          keywords,
-          label: matchup,
-          sourcePageUrl: res.best.rawInput || '',
-          probeMeta: {
-            bitrateBps: res.best.bitrateBps || 0,
-            width: res.best.width || 0,
-            height: res.best.height || 0,
+        const { launchRes, chosen } = await launchWithFailover({
+          res,
+          payloadBase: {
+            append: Boolean(options.append),
+            league: game?.league || '',
+            gameId: game?.gameId || '',
+            keywords,
+            label: matchup,
+          },
+          loadGen,
+          onAttempt: (idx, total) => {
+            updateLoadingMessage(
+              idx === 0
+                ? `Loading ${matchup} stream...`
+                : `Trying backup source ${idx + 1}/${total} for ${matchup}...`
+            );
           },
         });
-        if (launchRes && !launchRes.ok) {
-          return launchRes;
+        if (!launchRes || !launchRes.ok) {
+          return launchRes || { ok: false, error: 'No playable streams found.' };
         }
-        renderProbeResults(res.results, res.best);
-        const bestText = res.best.bitrateBps > 0 ? res.best.bitrateLabel : 'best available';
+        renderProbeResults(res.results, chosen || res.best);
+        const chosenText = (chosen || res.best).bitrateBps > 0
+          ? (chosen || res.best).bitrateLabel
+          : 'best available';
         setFinderStatus(
-          `Searched ${res.sitesSearched} site(s), matched ${res.matchedPagesCount} link(s), probed ${res.results.length} iframe(s) — playing ${bestText}.`
+          `Searched ${res.sitesSearched} site(s), matched ${res.matchedPagesCount} link(s), probed ${res.results.length} iframe(s) — playing ${chosenText}.`
         );
         return res;
       } finally {
-        hideLoadingScreen();
+        hideLoadingScreen(loadGen);
       }
     },
     async playMultistreamGames(items, options = {}) {
       if (!Array.isArray(items) || items.length === 0) return { ok: false, error: 'No games selected.' };
       showError('');
       extractorPanel.classList.add('hidden');
-      await showLoadingScreen(`Finding ${items.length} stream(s)...`);
+      const loadGen = await showLoadingScreen(`Finding ${items.length} stream(s)...`);
 
       const failures = [];
       let loadedCount = 0;
+      const previousSlotIds = new Set(
+        (Array.isArray(state.stream?.slots) ? state.stream.slots : []).map((slot) => slot.id)
+      );
+      const createdSlotIds = [];
+      const cleanupCreatedSlots = async () => {
+        if (createdSlotIds.length === 0) return;
+        const ids = createdSlotIds.splice(0).reverse();
+        for (const slotId of ids) {
+          try {
+            state.stream = await api.closeStreamSlot(slotId);
+          } catch {
+            // Best effort rollback when a multistream search is cancelled.
+          }
+        }
+        renderStreamStatus();
+      };
 
       try {
         for (let i = 0; i < items.length; i += 1) {
+          if (!isCurrentLoading(loadGen)) {
+            await cleanupCreatedSlots();
+            return { ok: false, cancelled: true };
+          }
           const item = items[i];
           const matchup = item.game?.awayTeam?.tricode && item.game?.homeTeam?.tricode
             ? `${item.game.awayTeam.tricode} @ ${item.game.homeTeam.tricode}`
             : item.keywords;
           updateLoadingMessage(`(${i + 1}/${items.length}) Finding stream for ${matchup}...`);
 
-          const res = await api.searchAndProbeSources({ keywords: item.keywords });
+          const matchGroups = item.game && !item.game.eventOnly ? [item.game.awayTeam, item.game.homeTeam].map(team => [team?.name, team?.city, team?.tricode].filter(Boolean)) : [];
+          const res = await api.searchAndProbeSources({ keywords: item.keywords, matchGroups, league: item.game?.league || '' });
+          if (!isCurrentLoading(loadGen)) {
+            await cleanupCreatedSlots();
+            return { ok: false, cancelled: true };
+          }
+          renderFinderDiagnostics(res?.diagnostics);
           if (!res || !res.ok || !res.best) {
             failures.push(`${matchup}: ${res?.error || 'no stream found'}`);
             continue;
           }
 
           updateLoadingMessage(`(${i + 1}/${items.length}) Loading ${matchup}...`);
-          applyExtractedCandidate({ url: res.best.embedUrl }, res.best.referer);
           const shouldAppend = Boolean(options.append) || loadedCount > 0;
-          const launchRes = await launchStream({
-            ...gatherStreamPayload(),
-            append: shouldAppend,
-            league: item.game?.league || '',
-            gameId: item.game?.gameId || '',
-            keywords: item.keywords || '',
-            label: matchup,
-            sourcePageUrl: item.game?.sourcePageUrl || res.best.rawInput || '',
-            probeMeta: {
-              bitrateBps: res.best.bitrateBps || 0,
-              width: res.best.width || 0,
-              height: res.best.height || 0,
+          const { launchRes } = await launchWithFailover({
+            res,
+            payloadBase: {
+              append: shouldAppend,
+              league: item.game?.league || '',
+              gameId: item.game?.gameId || '',
+              keywords: item.keywords || '',
+              label: matchup,
+              sourcePageUrl: item.game?.sourcePageUrl || res.best.rawInput || '',
+            },
+            loadGen,
+            onAttempt: (idx, total) => {
+              updateLoadingMessage(
+                idx === 0
+                  ? `(${i + 1}/${items.length}) Loading ${matchup}...`
+                  : `(${i + 1}/${items.length}) Trying backup source ${idx + 1}/${total} for ${matchup}...`
+              );
             },
           });
           if (launchRes && !launchRes.ok) {
             failures.push(`${matchup}: ${launchRes.error || 'failed to load stream'}`);
             continue;
           }
+          const newSlotIds = (launchRes?.stream?.slots || [])
+            .map((slot) => slot.id)
+            .filter((id) => !previousSlotIds.has(id) && !createdSlotIds.includes(id));
+          createdSlotIds.push(...newSlotIds);
           loadedCount += 1;
         }
 
+        if (!isCurrentLoading(loadGen)) {
+          await cleanupCreatedSlots();
+          return { ok: false, cancelled: true };
+        }
         if (loadedCount === 0) {
           return {
             ok: false,
@@ -2611,7 +3577,7 @@
           failures,
         };
       } finally {
-        hideLoadingScreen();
+        hideLoadingScreen(loadGen);
       }
     },
   };
@@ -2633,6 +3599,71 @@
     renderWindowState();
   });
 
+  function renderUpdateState(updateState) {
+    const st = updateState && typeof updateState === 'object' ? updateState : {};
+    state.updateState = st;
+    const currentVersion = st.currentVersion || state.appVersion || '';
+    if (updateCurrentVersionEl) {
+      updateCurrentVersionEl.textContent = currentVersion ? `v${currentVersion}` : '--';
+    }
+    const available = Boolean(st.available);
+    const updating = Boolean(st.updating);
+    const progress = Math.max(0, Math.min(100, Number(st.progress) || 0));
+
+    if (updateBannerEl) {
+      updateBannerEl.classList.toggle('hidden', !available);
+      updateBannerEl.classList.toggle('is-updating', updating);
+      if (available) {
+        if (updateBannerTitleEl) {
+          updateBannerTitleEl.textContent = updating
+            ? `Downloading update v${st.version || ''}...`
+            : `Update available: v${st.version || 'new'}`;
+        }
+        if (updateBannerSubEl) {
+          updateBannerSubEl.textContent = st.error
+            ? `Update failed: ${st.error}`
+            : updating
+              ? `Downloading update... ${progress}%`
+              : (st.notes || st.title || 'A new version is ready to install.');
+        }
+        if (updateBannerProgressEl) updateBannerProgressEl.classList.toggle('hidden', !updating);
+        if (updateBannerProgressFillEl) updateBannerProgressFillEl.style.width = `${progress}%`;
+        if (btnUpdateInstall) {
+          btnUpdateInstall.disabled = updating || !st.canInstall;
+          btnUpdateInstall.textContent = updating ? `Downloading ${progress}%` : 'Update Now';
+        }
+        if (btnUpdateDismiss) btnUpdateDismiss.classList.toggle('hidden', updating);
+      }
+    }
+
+    if (updateStatusTextEl) {
+      let text = '';
+      if (updating) {
+        text = `Downloading update v${st.version || ''}... ${progress}%`;
+      } else if (available) {
+        text = st.error
+          ? `Update failed: ${st.error}`
+          : `Update available: v${st.version || 'new'}${st.assetName ? ` (${st.assetName})` : ''}`;
+      } else if (st.checking) {
+        text = 'Checking for updates...';
+      } else if (st.error) {
+        text = `Update check failed: ${st.error}`;
+      } else if (st.checkedAt || currentVersion) {
+        text = `You're up to date (v${currentVersion || '?'}).`;
+      }
+      updateStatusTextEl.textContent = text;
+      if (btnInstallUpdate) {
+        btnInstallUpdate.classList.toggle('hidden', !available);
+        btnInstallUpdate.disabled = updating || !available;
+        btnInstallUpdate.textContent = updating ? `Downloading ${progress}%` : 'Update Now';
+      }
+    }
+  }
+
+  api.onUpdateState?.((updateState) => {
+    renderUpdateState(updateState);
+  });
+
   async function init() {
     const initial = await api.getInitialState();
     state = { ...state, ...initial };
@@ -2644,7 +3675,13 @@
     renderBlockedLog();
     renderLoadedDomains();
     renderFilterListStatus();
+    renderUpdateState(initial.updateState || null);
+    if (!initial.updateState && typeof api.getUpdateState === 'function') {
+      api.getUpdateState().then(renderUpdateState).catch(() => {});
+    }
     syncChromeHeight();
+    refreshPairedDevices();
+    renderPairedDevices();
   }
 
   init();

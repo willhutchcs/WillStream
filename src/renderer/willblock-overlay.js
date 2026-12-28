@@ -27,6 +27,22 @@
   let retroConsole = null;
   let currentPipActive = false;
   let currentManualAd = false;
+  let currentAdPipActive = false;
+  let currentReturning = false;
+  let currentSportLabel = 'Game';
+  let lastMode = '';
+  let stageEnterTimer = null;
+
+  function animateStageIn(stageEl) {
+    if (!stageEl) return;
+    overlayStageEl?.classList.remove('is-entering');
+    videoStageEl?.classList.remove('is-entering');
+    retroStageEl?.classList.remove('is-entering');
+    void stageEl.offsetWidth;
+    stageEl.classList.add('is-entering');
+    clearTimeout(stageEnterTimer);
+    stageEnterTimer = setTimeout(() => stageEl.classList.remove('is-entering'), 480);
+  }
 
   if (imgUrl && imgEl) {
     imgEl.src = imgUrl;
@@ -69,10 +85,19 @@
   function applyOverlayState(data) {
     if (!data) return;
     const isActive = data.active !== false;
+    const wasActive = document.body.classList.contains('wb-active');
     const pipActive = Boolean(data.pipActive);
+    const adPipActive = Boolean(isActive && data.adPipActive);
+    const returning = Boolean(isActive && data.returning);
     currentManualAd = Boolean(isActive && data.manualAd);
     currentPipActive = isActive && (pipActive || currentManualAd);
+    currentAdPipActive = adPipActive;
+    currentReturning = returning;
+    document.body.classList.toggle('wb-active', isActive);
+    document.body.classList.toggle('wb-returning', returning);
+    document.body.classList.toggle('wb-ad-pip', adPipActive);
     const mode = data.mode === 'video' || data.mode === 'game' ? data.mode : 'overlay';
+    currentSportLabel = data.sportLabel || 'Game';
     const trainingOn = data.trainingEnabled !== false;
     const mistakeKey = data.trainingMistakeHotkey || 'F6';
     const hasReading = Boolean(data.lastReadingLabel);
@@ -83,16 +108,19 @@
       hudWrongBtn.disabled = alreadyCorrected;
       hudWrongBtn.title = alreadyCorrected
         ? 'Already logged for this scan'
-        : `Wrong reading (was ${data.lastReadingLabel === 'ad' ? 'Ad' : 'NBA'}) — click to save & correct (${mistakeKey})`;
+        : `Wrong reading (was ${data.lastReadingLabel === 'ad' ? 'Ad' : currentSportLabel}) — click to save & correct (${mistakeKey})`;
     }
 
     if (hudEl) {
-      hudEl.classList.toggle('is-pip', currentPipActive);
+      hudEl.classList.toggle('is-pip', currentPipActive || adPipActive);
+      hudEl.classList.toggle('is-ad-pip', adPipActive);
     }
     if (hudTextEl) {
       const label = data.label ? `${data.label} • ` : '';
       if (currentManualAd) {
         hudTextEl.textContent = `${label}Manual Ad Break (Stream in Corner)`;
+      } else if (adPipActive) {
+        hudTextEl.textContent = `${label}Willblock • Ad break playing in corner`;
       } else if (currentPipActive) {
         hudTextEl.textContent = `${label}Game is Back!`;
       } else {
@@ -106,20 +134,30 @@
       overrideBtn.classList.toggle('is-return', currentPipActive);
       if (currentManualAd) {
         overrideBtn.textContent = 'Back to Stream (P / Esc)';
+      } else if (adPipActive) {
+        overrideBtn.textContent = 'Show Ad (Override)';
       } else {
         overrideBtn.textContent = currentPipActive ? 'Back to Stream (Esc / G)' : 'Show Stream';
       }
     }
 
     if (!isActive) {
+      lastMode = '';
+      document.body.classList.remove('wb-returning', 'wb-ad-pip');
       stopVideo();
       retroConsole?.pause();
       return;
     }
 
+    const modeChanged = mode !== lastMode;
+    lastMode = mode;
     overlayStageEl?.classList.toggle('hidden', mode !== 'overlay');
     videoStageEl?.classList.toggle('hidden', mode !== 'video');
     retroStageEl?.classList.toggle('hidden', mode !== 'game');
+    if (!returning && (!wasActive || modeChanged)) {
+      const activeStage = mode === 'video' ? videoStageEl : mode === 'game' ? retroStageEl : overlayStageEl;
+      animateStageIn(activeStage);
+    }
 
     if (mode === 'video') {
       retroConsole?.pause();
@@ -165,7 +203,7 @@
   window.willblockOverlay?.onSampleSaved?.((res) => {
     if (!res?.ok || !hudWrongBtn) return;
     clearTimeout(wrongTimer);
-    hudWrongBtn.textContent = `Saved ${res.label === 'ad' ? 'Ad' : 'NBA'}`;
+    hudWrongBtn.textContent = `Saved ${res.label === 'ad' ? 'Ad' : (res.sportLabel || currentSportLabel)}`;
     wrongTimer = setTimeout(() => {
       hudWrongBtn.textContent = 'Wrong Read';
     }, 1600);
@@ -180,10 +218,14 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!currentPipActive && !currentManualAd) return;
+    if (!currentPipActive && !currentManualAd && !currentAdPipActive) return;
     if (e.key === 'Escape' || e.key === 'g' || e.key === 'G') {
       e.preventDefault();
-      window.willblockOverlay?.returnToStream?.(slotId);
+      if (currentAdPipActive && !currentPipActive && !currentManualAd) {
+        window.willblockOverlay?.toggleOverride?.(slotId);
+      } else {
+        window.willblockOverlay?.returnToStream?.(slotId);
+      }
     }
   });
 

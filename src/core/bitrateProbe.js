@@ -187,6 +187,7 @@ async function measureManifestBitrate(manifestUrl, options = {}) {
   const timeoutMs = options.timeoutMs || 8000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
 
   const headers = {
     Accept: '*/*',
@@ -198,13 +199,24 @@ async function measureManifestBitrate(manifestUrl, options = {}) {
     const res = await fetchFn(manifestUrl, {
       method: 'GET',
       headers,
-      signal: controller.signal,
+      signal,
     });
     if (!res.ok) {
-      return { ok: false, bitrateBps: 0, width: 0, height: 0, kind: 'error', error: `HTTP ${res.status}` };
+      return {
+        ok: false,
+        bitrateBps: 0,
+        width: 0,
+        height: 0,
+        kind: 'error',
+        error: `HTTP ${res.status}`,
+        responseStatus: res.status,
+        finalUrl: res.url || manifestUrl,
+        contentType: res.headers?.get?.('content-type') || '',
+      };
     }
 
     const finalUrl = res.url || manifestUrl;
+    const contentType = res.headers?.get?.('content-type') || '';
     const text = await res.text();
 
     if (text.includes('#EXTM3U')) {
@@ -218,45 +230,117 @@ async function measureManifestBitrate(manifestUrl, options = {}) {
           kind: 'hls-master',
           estimated: false,
           manifestUrl: finalUrl,
+          responseStatus: res.status,
+          contentType,
         };
       }
 
       if (hls.type === 'hls-media' && hls.sampleSegmentUrl && hls.sampleSegmentDuration > 0) {
         let estimatedBps = 0;
         let segmentBytes = 0;
-        try {
-          const headRes = await fetchFn(hls.sampleSegmentUrl, {
-            method: 'HEAD',
-            headers,
-            signal: controller.signal,
-          });
-          if (headRes && headRes.ok) {
-            segmentBytes = Number.parseInt(headRes.headers?.get?.('content-length') || '0', 10) || 0;
+        let segmentContentType = '';
+        let workingHeaders = null;
+        const probeSegmentSize = async (segmentHeaders) => {
+          let bytes = 0;
+          let rejected = false;
+          let segContentType = '';
+          try {
+            const headRes = await fetchFn(hls.sampleSegmentUrl, {
+              method: 'HEAD',
+              headers: segmentHeaders,
+              signal,
+            });
+            if (headRes && headRes.ok) {
+              bytes = Number.parseInt(headRes.headers?.get?.('content-length') || '0', 10) || 0;
+              segContentType = headRes.headers?.get?.('content-type') || '';
+            } else if (headRes && (headRes.status === 401 || headRes.status === 403)) {
+              rejected = true;
+            }
+          } catch {
+            // Fall through to Range/GET fallback
           }
-        } catch {
-          // Fall through to Range/GET fallback
+
+          if (!bytes) {
+            try {
+              const rangeRes = await fetchFn(hls.sampleSegmentUrl, {
+                method: 'GET',
+                headers: { ...segmentHeaders, Range: 'bytes=0-0' },
+                signal,
+              });
+              if (rangeRes && (rangeRes.status === 401 || rangeRes.status === 403)) {
+                rejected = true;
+              }
+              if (rangeRes && (rangeRes.ok || rangeRes.status === 206)) {
+                segContentType = segContentType || rangeRes.headers?.get?.('content-type') || '';
+                const contentRange = rangeRes.headers?.get?.('content-range') || '';
+                const totalMatch = contentRange.match(/\/(\d+)\s*$/);
+                if (totalMatch) {
+                  bytes = Number.parseInt(totalMatch[1], 10) || 0;
+                } else {
+                  bytes = Number.parseInt(rangeRes.headers?.get?.('content-length') || '0', 10) || 0;
+                  if (!bytes && typeof rangeRes.arrayBuffer === 'function') {
+                    const buf = await rangeRes.arrayBuffer();
+                    bytes = buf ? buf.byteLength : 0;
+                  }
+                }
+              }
+            } catch {
+              // Ignore segment fetch errors; stream still exists
+            }
+          }
+          return { bytes, rejected, contentType: segContentType };
+        };
+
+        const segmentHeaderCandidates = [
+          headers,
+          { Accept: '*/*', Referer: finalUrl },
+          { Accept: '*/*' },
+        ];
+        for (const candidateHeaders of segmentHeaderCandidates) {
+          const attempt = await probeSegmentSize(candidateHeaders);
+          if (attempt.contentType) segmentContentType = attempt.contentType;
+          if (attempt.bytes > 0) {
+            segmentBytes = attempt.bytes;
+            workingHeaders = candidateHeaders;
+            break;
+          }
         }
 
-        if (!segmentBytes) {
+        let segmentWrapper = '';
+        if (segmentBytes > 0 && workingHeaders && /^image\//i.test(segmentContentType)) {
           try {
-            const rangeRes = await fetchFn(hls.sampleSegmentUrl, {
+            const probeRes = await fetchFn(hls.sampleSegmentUrl, {
               method: 'GET',
-              headers: { ...headers, Range: 'bytes=0-0' },
-              signal: controller.signal,
+              headers: { ...workingHeaders, Range: 'bytes=0-15' },
+              signal,
             });
-            const contentRange = rangeRes.headers?.get?.('content-range') || '';
-            const totalMatch = contentRange.match(/\/(\d+)\s*$/);
-            if (totalMatch) {
-              segmentBytes = Number.parseInt(totalMatch[1], 10) || 0;
-            } else {
-              segmentBytes = Number.parseInt(rangeRes.headers?.get?.('content-length') || '0', 10) || 0;
-              if (!segmentBytes && rangeRes.ok && typeof rangeRes.arrayBuffer === 'function') {
-                const buf = await rangeRes.arrayBuffer();
-                segmentBytes = buf ? buf.byteLength : 0;
+            if (probeRes && (probeRes.ok || probeRes.status === 206)) {
+              let lead = null;
+              if (probeRes.body && typeof probeRes.body.getReader === 'function') {
+                const reader = probeRes.body.getReader();
+                const { value } = await reader.read();
+                if (value) lead = value.slice(0, 16);
+                try {
+                  await reader.cancel();
+                } catch {
+                  // Ignore body cancel errors
+                }
+              } else if (typeof probeRes.arrayBuffer === 'function') {
+                const buf = await probeRes.arrayBuffer();
+                lead = new Uint8Array(buf).slice(0, 16);
+              }
+              if (lead && lead.length >= 4) {
+                const ascii = String.fromCharCode(...lead);
+                if (ascii.startsWith('GIF8')) segmentWrapper = 'image-gif';
+                else if (lead[0] === 0x89 && lead[1] === 0x50 && lead[2] === 0x4e && lead[3] === 0x47) segmentWrapper = 'image-png';
+                else if (ascii.slice(0, 4) === 'RIFF' && ascii.slice(8, 12) === 'WEBP') segmentWrapper = 'image-webp';
+                else if (lead[0] === 0xff && lead[1] === 0xd8) segmentWrapper = 'image-jpeg';
+                else if (lead[0] === 0x47) segmentWrapper = 'mpegts';
+                else if (ascii.slice(4, 8) === 'ftyp') segmentWrapper = 'fmp4';
               }
             }
           } catch {
-            // Ignore segment fetch errors; stream still exists
+            // Wrapper detection is best-effort
           }
         }
 
@@ -271,7 +355,10 @@ async function measureManifestBitrate(manifestUrl, options = {}) {
           height: 0,
           kind: 'hls-media',
           estimated: estimatedBps > 0,
+          segmentWrapper,
           manifestUrl: finalUrl,
+          responseStatus: res.status,
+          contentType,
         };
       }
     }
@@ -287,13 +374,33 @@ async function measureManifestBitrate(manifestUrl, options = {}) {
           kind: 'dash',
           estimated: false,
           manifestUrl: finalUrl,
+          responseStatus: res.status,
+          contentType,
         };
       }
     }
 
-    return { ok: false, bitrateBps: 0, width: 0, height: 0, kind: 'unknown' };
+    return {
+      ok: false,
+      bitrateBps: 0,
+      width: 0,
+      height: 0,
+      kind: 'unknown',
+      error: 'Response was not recognized as a valid HLS or DASH manifest.',
+      responseStatus: res.status,
+      finalUrl,
+      contentType,
+    };
   } catch (err) {
-    return { ok: false, bitrateBps: 0, width: 0, height: 0, kind: 'error', error: err.message || String(err) };
+    return {
+      ok: false,
+      bitrateBps: 0,
+      width: 0,
+      height: 0,
+      kind: 'error',
+      error: controller.signal.aborted ? `Timed out after ${timeoutMs}ms` : (err.message || String(err)),
+      failureType: controller.signal.aborted ? 'timeout' : 'network-error',
+    };
   } finally {
     clearTimeout(timer);
   }

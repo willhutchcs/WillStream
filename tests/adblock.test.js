@@ -15,6 +15,46 @@ test('blocks built-in ad domains and subdomains when enabled', () => {
   assert.equal(blocker.evaluate('https://cdn.example-stream.com/chunk.ts').blocked, false);
 });
 
+test('blocks observed sports-page ad scripts without blocking the player host', () => {
+  const blocker = new AdBlocker({ useBuiltin: true });
+  for (const url of [
+    'https://czernik.org/22/banner',
+    'https://c.adsco.re/',
+    'https://tallytrivial.com/4d/22/ad.js',
+    'https://xadsmart.com/tag.js',
+    'https://ns.livenswhacked.com/push.js',
+  ]) assert.equal(blocker.evaluate(url).blocked, true, url);
+  assert.equal(blocker.evaluate('https://dembed.st/premiumtv/daddy.php?id=385').blocked, false);
+});
+
+test('blocks popunder/download-bait scripts while allowing the third-party player frame', () => {
+  const blocker = new AdBlocker({
+    useBuiltin: true,
+    autoBlockThirdParty: true,
+    thirdPartyBlockMode: 'balanced',
+  });
+  for (const url of [
+    'https://kisra.scatteramarth.com/rIP2nI83pA8OO8b/gEVge',
+    'https://raccroc.mohabatsquints.com/soTAGAYrinym/166134',
+    'https://www.visariomedia.com/umessenger.min.css',
+    'https://d13k7prax1yi04.cloudfront.net/U/zboostrap-multiselect.min.js',
+    'https://www.zjdzkzkt.com/tmessenger.min.css',
+    'https://www.nqvitcrts.com/SLOqWl/zboostrap-multiselect.min.js',
+    'https://yamaexchange.com/script/suurl5.php?r=1',
+  ]) assert.equal(blocker.evaluate(url).blocked, true, url);
+  assert.equal(
+    blocker.evaluate('https://clappr.embedme.cfd/clappr/espn-401874409?source=0', {
+      firstPartyHost: 'play.aurasportsplayer.cfd',
+      resourceType: 'subFrame',
+    }).blocked,
+    false,
+  );
+  assert.equal(
+    blocker.evaluate('https://play.aurasportsplayer.cfd/sports/espn-401874409?source=0').blocked,
+    false,
+  );
+});
+
 test('respects disabling built-in blocklist while keeping custom rules', () => {
   const blocker = new AdBlocker({
     useBuiltin: false,

@@ -202,7 +202,7 @@ function normalizeEspnCompetitor(competitor, opponentScore, isFinal, league = 'n
     id: String(team.id || ''),
     tricode,
     city: team.location || '',
-    name: team.shortDisplayName || team.name || '',
+    name: league.startsWith('ncaa') ? (team.name || team.shortDisplayName || '') : (team.shortDisplayName || team.name || ''),
     record,
     score,
     logoUrl: team.logo || '',
@@ -522,10 +522,95 @@ async function getNflScoreboard(requestedDate, options = {}) {
   return result;
 }
 
+const SPORT_FEEDS = {
+  ncaam: ['basketball/mens-college-basketball'],
+  ncaaw: ['basketball/womens-college-basketball'],
+  ncaaf: ['football/college-football'],
+  soccer: ['soccer/all', 'soccer/fifa.world'],
+  golf: ['golf/pga', 'golf/lpga', 'golf/eur'],
+  mma: ['mma/ufc'],
+  nhl: ['hockey/nhl'],
+  mlb: ['baseball/mlb'],
+  tennis: ['tennis/atp', 'tennis/wta'],
+  racing: ['racing/f1'],
+};
+
+function normalizeAdditionalEvent(event, league, feed) {
+  const game = normalizeEspnEvent(event, league);
+  if (league === 'ncaam') {
+    game.quarter = game.period > 2 ? `OT${game.period - 2 > 1 ? game.period - 2 : ''}` : game.period ? `${game.period}H` : '';
+    if (game.status === 'live' && game.quarter && game.clock) game.statusLabel = `${game.quarter} • ${game.clock}`;
+  }
+  const title = String(event.name || event.shortName || '').trim();
+  const note = (event.competitions || []).flatMap(c => c.notes || []).map(n => n.headline || '').join(' ');
+  const singleEvent = ['golf', 'mma', 'tennis', 'racing'].includes(league);
+  const eventState = event.status?.type?.state;
+  return {
+    ...game,
+    gameId: league + ':' + game.gameId,
+    league,
+    eventName: title,
+    eventOnly: singleEvent,
+    searchKeywords: singleEvent ? title : [game.awayTeam.city, game.awayTeam.name, game.awayTeam.tricode, game.homeTeam.city, game.homeTeam.name, game.homeTeam.tricode].filter(Boolean).join(', '),
+    seriesText: note || game.seriesText,
+    featured: feed === 'soccer/fifa.world' || /world cup|super bowl|stanley cup final|world series|nba finals|championship|\bfinal\b|\bmajor\b|masters tournament|the open championship|us open|wimbledon|ufc\s+\d+/i.test(title + ' ' + note),
+    ...(singleEvent ? {
+      status: eventState === 'in' ? 'live' : eventState === 'post' ? 'final' : eventState === 'pre' ? 'upcoming' : game.status,
+      statusLabel: event.status?.type?.shortDetail || game.rawStatusText || game.statusLabel,
+      awayTeam: { ...game.awayTeam, name: title, city: '', tricode: league.toUpperCase(), logoUrl: '' },
+      homeTeam: { ...game.homeTeam, name: '', city: '', tricode: '', logoUrl: '' },
+    } : {}),
+  };
+}
+
+const HOME_LEAGUES = ['nba', 'nfl', ...Object.keys(SPORT_FEEDS)];
+
+async function getAdditionalScoreboard(requestedDate, league, options) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate || '') ? requestedDate : getTodayEasternDateString();
+  const key = league + ':' + date;
+  const cached = scoreboardCache.get(key);
+  if (!options.forceRefresh && cached?.expiresAt > Date.now()) return cached.payload;
+  let games;
+  if (league === 'home' || league === 'big-events') {
+    const leagues = HOME_LEAGUES;
+    const results = await Promise.allSettled(leagues.map(async sport => {
+      const data = await getScoreboard(date, sport, options);
+      return data.games.map(game => ({ ...game, league: game.league || sport }));
+    }));
+    games = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+    if (league === 'big-events') {
+      games = games.filter(g => g.status !== 'final' && (g.featured || /world cup|super bowl|stanley cup final|world series|nba finals|championship|\bfinals?\b/i.test((g.seriesText || '') + ' ' + (g.eventName || ''))));
+    }
+  } else {
+    const feeds = SPORT_FEEDS[league];
+    if (!feeds) throw new Error('Unknown sport: ' + league);
+    const results = await Promise.allSettled(feeds.map(async feed => {
+      const compact = date.replace(/-/g, '');
+      let dateQuery = compact;
+      if (['golf', 'mma', 'racing', 'tennis'].includes(league)) {
+        const end = new Date(date + 'T12:00:00Z');
+        end.setUTCDate(end.getUTCDate() + 30);
+        dateQuery += '-' + end.toISOString().slice(0, 10).replace(/-/g, '');
+      }
+      const ncaa = league === 'ncaam' || league === 'ncaaw' || league === 'ncaaf';
+      const data = await fetchJson('https://site.api.espn.com/apis/site/v2/sports/' + feed + '/scoreboard?dates=' + dateQuery + (ncaa ? '&limit=500' : ''));
+      return (data.events || []).map(event => normalizeAdditionalEvent(event, league, feed));
+    }));
+    if (results.every(r => r.status === 'rejected')) throw results[0].reason;
+    games = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  }
+  const unique = [...new Map(games.map(g => [g.gameId, g])).values()];
+  const payload = { league, gameDate: date, source: 'espn', updatedAt: new Date().toISOString(), games: sortGames(unique) };
+  scoreboardCache.set(key, { payload, expiresAt: Date.now() + (unique.some(g => g.status === 'live') ? LIVE_CACHE_TTL_MS : DATE_CACHE_TTL_MS) });
+  return payload;
+}
+
 async function getScoreboard(requestedDate, league = 'nba', options = {}) {
-  if (league === 'nfl') {
+  const normalizedLeague = String(league || 'nba').trim().toLowerCase();
+  if (normalizedLeague === 'nfl') {
     return getNflScoreboard(requestedDate, options);
   }
+  if (normalizedLeague !== 'nba') return getAdditionalScoreboard(requestedDate, normalizedLeague, options);
 
   const todayEt = getTodayEasternDateString();
   const targetDate = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
@@ -703,4 +788,5 @@ module.exports = {
   getNflScoreboard,
   getScoreboard,
   getBoxscore,
+  HOME_LEAGUES,
 };

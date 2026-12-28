@@ -14,6 +14,7 @@ const NON_STREAM_HOSTS = [
   'www.facebook.com',
   'disqus.com',
   'www.googletagmanager.com',
+  'bantertalks.com',
 ];
 
 const GATE_MARKERS = [
@@ -120,6 +121,10 @@ function rankIframeCandidates(rawItems, baseUrl, adBlocker = null) {
     if (NON_STREAM_HOSTS.some((h) => hostname === h || hostname.endsWith(`.${h}`))) {
       continue;
     }
+    const candidateText = `${resolvedUrl} ${raw.title || ''} ${raw.id || ''} ${raw.className || ''}`.toLowerCase();
+    if (/(?:^|[./-])chat(?:[./-]|$)|(?:^|\/)ads?\.html(?:[?#\s]|$)|(?:^|[./-])widget(?:[./-]|$)/i.test(candidateText)) {
+      continue;
+    }
     if (adBlocker && adBlocker.evaluate(resolvedUrl).blocked) {
       continue;
     }
@@ -212,8 +217,40 @@ function extractIframesFromHtml(html, baseUrl, adBlocker = null) {
     });
   }
 
+  // Some event pages publish their player URLs in inline JSON and create the
+  // actual iframe only after JavaScript runs. Read those URLs without treating
+  // the page's separate chat and ad iframes as streams.
+  for (const variable of ['INITIAL_SOURCES', 'BACKUP_SOURCES']) {
+    const arrayMatch = String(html || '').match(new RegExp(`\\b(?:const|let|var)\\s+${variable}\\s*=\\s*(\\[[^;]*\\])\\s*;`));
+    if (!arrayMatch) continue;
+    if (variable === 'BACKUP_SOURCES') {
+      const kickoff = String(html || '').match(/\b(?:const|let|var)\s+MATCH_TS\s*=\s*(\d+)/);
+      if (kickoff && Date.now() < Number(kickoff[1]) * 1000 - 120000) continue;
+    }
+    try {
+      const sources = JSON.parse(arrayMatch[1]);
+      if (Array.isArray(sources)) {
+        for (const source of sources.slice(0, 20)) {
+          if (source && typeof source.url === 'string') rawItems.push({ rawSrc: source.url, title: source.name || source.quality || variable });
+        }
+      }
+    } catch {
+      // Malformed site data should not block ordinary iframe extraction.
+    }
+  }
+
+  const playerLinks = [];
+  const anchorRegex = /<a\b([^>]*)>/gi;
+  while ((match = anchorRegex.exec(html || '')) !== null) {
+    const attrs = parseAttributes(match[1] || '');
+    if (!/(^|\s)(?:stream-link|watch-link|player-link)(\s|$)/i.test(attrs.class || '')) continue;
+    if (!attrs.href) continue;
+    playerLinks.push({ rawSrc: attrs.href, title: attrs.title || attrs['aria-label'] || '', className: attrs.class || '' });
+  }
+
   return {
     candidates: rankIframeCandidates(rawItems, baseUrl, adBlocker),
+    playerLinks: rankIframeCandidates(playerLinks, baseUrl, adBlocker).slice(0, 12),
     detectedGate,
     hasDirectPlayer,
   };
@@ -324,7 +361,7 @@ async function fetchAndExtractIframes(rawPageUrl, options = {}) {
 
     const finalUrl = (response && response.url) || currentUrl;
     const html = await response.text();
-    const { candidates, detectedGate, hasDirectPlayer } = extractIframesFromHtml(html, finalUrl, adBlocker);
+    const { candidates, playerLinks, detectedGate, hasDirectPlayer } = extractIframesFromHtml(html, finalUrl, adBlocker);
 
     if (detectedGate) {
       return { sourceUrl: finalUrl, candidates: [], detectedGate, hasDirectPlayer, status: response.status };
@@ -340,7 +377,7 @@ async function fetchAndExtractIframes(rawPageUrl, options = {}) {
       };
     }
 
-    return { sourceUrl: finalUrl, candidates, detectedGate: null, hasDirectPlayer, status: response.status };
+    return { sourceUrl: finalUrl, candidates, playerLinks, detectedGate: null, hasDirectPlayer, status: response.status };
   } finally {
     clearTimeout(timer);
   }

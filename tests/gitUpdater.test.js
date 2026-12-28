@@ -30,6 +30,21 @@ test('buildFloatingNotifications renders GitHub update alert and supports Left/R
   assert.deepEqual(st, { focusedKind: 'update', focusedButtonIndex: 1 });
   st = stepNotificationFocus(items, st, 'ArrowLeft');
   assert.deepEqual(st, { focusedKind: 'update', focusedButtonIndex: 0 });
+
+  const signed = buildFloatingNotifications({
+    updateAlert: {
+      hasUpdate: true,
+      kind: 'signed',
+      version: '2.0.0',
+      branch: 'stable',
+      latestMessage: 'Signed release v2.0.0 available',
+      updating: true,
+    },
+    slotsCount: 0,
+  });
+  assert.equal(signed[0].badge, 'SIGNED UPDATE');
+  assert.match(signed[0].title, /Downloading verified update/i);
+  assert.match(signed[0].subtitle, /Verifying signature and checksum/i);
 });
 
 test('checkForGitUpdates detects upstream commits and applyGitUpdate pulls and runs npm install when needed', async () => {

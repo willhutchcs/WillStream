@@ -1,0 +1,3 @@
+-keep class com.willstream.tv.ModelsKt { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

@@ -1,0 +1,14 @@
+{
+  "sport": "baseball",
+  "evaluatedAt": "2026-12-23T02:51:51.429252+00:00",
+  "weights": "willblock\\models\\baseball_vs_ad.pth",
+  "splitStrategy": "video-grouped",
+  "valSamples": 157,
+  "accuracy": 1.0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "falsePositiveRate": 0.0,
+  "ece": 0.0082,
+  "hardNegatives": null,
+  "caveat": "Video-grouped split metrics are only unbiased if the evaluated weights were trained without the validation groups. Original auto-trained models may have seen these frames during training; use retrain.py for leak-free validation metrics."
+}

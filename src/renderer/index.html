@@ -50,6 +50,23 @@
         </div>
       </div>
 
+      <!-- In-app update banner -->
+      <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+        <div class="update-banner-icon" aria-hidden="true">&#8681;</div>
+        <div class="update-banner-copy">
+          <div class="update-banner-kicker">APP UPDATE</div>
+          <div class="update-banner-title" id="update-banner-title">Update available</div>
+          <div class="update-banner-sub" id="update-banner-sub"></div>
+          <div class="update-banner-progress hidden" id="update-banner-progress">
+            <span id="update-banner-progress-fill"></span>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button class="primary-btn" id="btn-update-install" type="button">Update Now</button>
+          <button class="secondary-btn" id="btn-update-dismiss" type="button">Later</button>
+        </div>
+      </div>
+
       <!-- Player workspace bar (hidden when full-screen Settings is open) -->
       <div id="player-chrome">
         <div class="stream-strip hidden" id="stream-strip">
@@ -58,7 +75,7 @@
             <button class="secondary-btn" id="btn-chat-toggle" type="button" title="Toggle top-left stream chat overlay (C)">Chat: Off</button>
             <button class="secondary-btn" id="btn-manual-ad" type="button" title="Toggle Manual Ad Break: mute stream & show it in bottom corner (P)">Ad Break: Off</button>
             <button class="secondary-btn" id="btn-wrong-reading" type="button" title="Report wrong Willblock prediction to train model (F6)">Wrong Read</button>
-            <button class="secondary-btn hidden" id="btn-willblock-override" type="button" title="Toggle Willblock NBA commercial override (Ctrl+B)">Willblock</button>
+            <button class="secondary-btn hidden" id="btn-willblock-override" type="button" title="Toggle Willblock commercial override (Ctrl+B)">Willblock</button>
             <button class="secondary-btn hidden" id="btn-layout-toggle" type="button" title="Toggle Grid / Focus layout">Layout: Grid</button>
             <button class="primary-btn" id="btn-add-stream" type="button" title="Add another game to multistream">Multistream</button>
           </div>
@@ -135,6 +152,9 @@
           <button class="settings-nav-btn" data-section="vpn">
             VPN / Proxy <span class="nav-pill" id="vpn-nav-pill">Off</span>
           </button>
+          <button class="settings-nav-btn" data-section="server">
+            TV Server <span class="nav-pill" id="server-nav-pill">Off</span>
+          </button>
           <button class="settings-nav-btn" data-section="api">
             External JS API <span class="nav-pill" id="api-nav-pill">:17845</span>
           </button>
@@ -184,6 +204,28 @@
                 <input type="checkbox" id="chk-buffering-prompt" checked />
                 <span>Ask to switch to the next lower-bitrate stream when buffering stalls</span>
               </label>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Loading Screens</h3>
+            <div class="settings-stack">
+              <label class="check">
+                <input type="checkbox" id="chk-disable-loading-spinner-pictures" />
+                <span>Disable loading spinner pictures &amp; graphics (text-only loading across desktop, Web App, and Android TV)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>App Updates</h3>
+            <div class="settings-stack">
+              <p class="hint" style="margin: 0;">Installed version: <strong id="update-current-version">--</strong></p>
+              <p class="hint" id="update-status-text" style="margin: 0;">Checking for updates&hellip;</p>
+              <div class="drawer-actions">
+                <button class="secondary-btn" id="btn-check-updates" type="button">Check for Updates</button>
+                <button class="primary-btn hidden" id="btn-install-update" type="button">Update Now</button>
+              </div>
             </div>
           </div>
 
@@ -261,6 +303,16 @@
 
           <div class="settings-card">
             <div class="finder-status" id="finder-status"></div>
+            <label><input type="checkbox" id="automatic-sources" checked /> Automatically update sports sources from FMHY</label>
+
+            <details class="finder-diagnostic-panel hidden" id="finder-diagnostic-panel">
+              <summary>Last stream diagnostic report</summary>
+              <div class="finder-diagnostic-actions">
+                <span>URLs are redacted before the report is shown or saved.</span>
+                <button class="secondary-btn" id="btn-copy-finder-diagnostics" type="button">Copy Report</button>
+              </div>
+              <pre id="finder-diagnostic-output"></pre>
+            </details>
 
             <div class="finder-add-row">
               <input id="source-name" type="text" placeholder="Site label (optional)" />
@@ -367,9 +419,9 @@
 
         <!-- Section 6: Willblock -->
         <div class="settings-section" id="section-willblock">
-          <h2>Willblock NBA Ad-Blocker</h2>
+          <h2>Willblock Sports Ad-Blocker</h2>
           <p class="section-desc">
-            Automatically detects NBA broadcast commercials via the local <code>nba_vs_ad</code> vision model, muting stream audio and displaying your overlay &amp; music.
+            Automatically detects commercials during basketball, football/soccer, and many other sports using local vision models (sport-specific model with shared fallback), muting stream audio and displaying your overlay &amp; music.
           </p>
 
           <div class="settings-card">
@@ -377,11 +429,15 @@
             <div class="settings-stack">
               <label class="check">
                 <input type="checkbox" id="chk-willblock-enabled" checked />
-                <span>Auto-block NBA commercials (mute stream &amp; switch view)</span>
+                <span>Auto-block commercials during supported sports (mute stream &amp; switch view)</span>
               </label>
               <label class="check">
                 <input type="checkbox" id="chk-willblock-music" checked />
                 <span>Play music (<code>music.mp3</code>) in Overlay mode</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-willblock-pip-transition" checked />
+                <span>Smooth ad-break PiP transition: shrink the blocked ad into a bottom-right Picture-in-Picture while Willblock content takes over, then automatically expand the game full-screen when it returns (works per pane in Multistream)</span>
               </label>
             </div>
             <div class="filter-sync-row">
@@ -406,8 +462,20 @@
             </div>
             <p class="hint" id="willblock-videos-hint" style="margin: 8px 0 0;"></p>
             <p class="hint" style="margin: 6px 0 0;">
+              Detection is smoothed to avoid flicker during halftime shows and court entertainment: it waits for sustained ad detections before blocking and sustained game detections before returning to the stream.
+            </p>
+            <p class="hint" style="margin: 6px 0 0;">
               Tip: Press <kbd>Ctrl+B</kbd> or click <strong>Show Stream</strong> anytime for manual override. Game mode includes Pixel Hoops, Block Drop, Brick Breaker, Star Blaster, and Snake DX.
             </p>
+          </div>
+
+          <div class="settings-card">
+            <h3>Sports Coverage</h3>
+            <p class="hint" style="margin: 0 0 10px;">
+              Choose which sports Willblock scans. A sport uses its own model when present (for example <code>willblock/soccer_vs_ad.onnx</code>) and otherwise falls back to the shared vision model.
+            </p>
+            <div class="willblock-sports-grid" id="willblock-sports-grid"></div>
+            <p class="hint" id="willblock-model-note" style="margin: 8px 0 0;"></p>
           </div>
         </div>
 
@@ -423,7 +491,7 @@
             <div class="settings-stack">
               <label class="check">
                 <input type="checkbox" id="chk-training-enabled" checked />
-                <span>Enable wrong-prediction training capture while watching NBA streams</span>
+                <span>Enable wrong-prediction training capture while watching sports streams</span>
               </label>
 
               <div class="training-hotkey-grid">
@@ -446,14 +514,22 @@
           <div class="settings-card">
             <h3>Retrain &amp; Dataset</h3>
             <p class="hint" style="margin: 0 0 10px;">
-              Fine-tunes <code>nba_vs_ad.pth</code> on logged mistake screenshots, updates <code>nba_vs_ad.onnx</code>, and reloads Willblock live without restarting.
+              Fine-tunes the selected sport's model on logged mistake screenshots, exports its ONNX file, and reloads Willblock live without restarting. Shared ad samples are reused across sports; game samples are kept per sport.
             </p>
+            <div class="filter-sync-row" style="margin-bottom: 10px;">
+              <label class="willblock-threshold-label" for="sel-training-sport">
+                <span>Training sport / model</span>
+                <select id="sel-training-sport"></select>
+              </label>
+            </div>
             <div class="drawer-actions" style="margin-bottom: 10px;">
               <button class="primary-btn" id="btn-retrain-model" type="button">Retrain Model</button>
+              <button class="secondary-btn" id="btn-rollback-model" type="button">Rollback Last Model</button>
               <button class="secondary-btn" id="btn-open-training-dir" type="button">Open Training Folder</button>
               <span class="filter-list-status" id="willblock-training-stats">0 game • 0 ad</span>
             </div>
             <p class="hint" id="willblock-retrain-status" style="margin: 0;"></p>
+            <p class="hint" id="willblock-model-registry-status" style="margin: 6px 0 0;"></p>
           </div>
         </div>
 
@@ -653,6 +729,181 @@
           </div>
         </div>
 
+        <!-- Section: Server (TV Server + Web App) -->
+        <div class="settings-section" id="section-server">
+          <h2>Server</h2>
+          <p class="section-desc">
+            Host WillStream's Android TV backend and browser Web App (stream resolver, HLS proxy, scoreboard, and Clutch alerts) directly from this app. Both servers are turned <strong>off</strong> by default.
+          </p>
+
+          <div class="settings-card">
+            <h3>Server Status</h3>
+            <div class="settings-stack" style="margin-bottom: 12px;">
+              <label class="check">
+                <input type="checkbox" id="chk-tv-server-enabled" />
+                <span>Enable Android TV Home Server</span>
+              </label>
+            </div>
+            <p class="hint" id="tv-server-status-text" style="margin-bottom: 10px;">Stopped (disabled by default)</p>
+
+            <div class="form-grid" id="tv-server-metrics" style="margin-bottom: 12px;">
+              <div class="field">
+                <label>Connected TVs (SSE)</label>
+                <div class="hint" id="tv-server-sse-count" style="font-size: 14px; font-weight: 600;">0</div>
+              </div>
+              <div class="field">
+                <label>Active Proxy Sessions</label>
+                <div class="hint" id="tv-server-proxy-count" style="font-size: 14px; font-weight: 600;">0</div>
+              </div>
+            </div>
+
+            <div id="tv-server-urls-wrap" class="hidden" style="margin-bottom: 12px;">
+              <label style="display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px;">Connect Android TV App To:</label>
+              <div id="tv-server-urls-list" class="settings-stack" style="gap: 6px;"></div>
+            </div>
+
+            <div class="drawer-actions">
+              <button class="secondary-btn" id="btn-refresh-tv-server" type="button">Refresh Status</button>
+              <button class="secondary-btn" id="btn-copy-tv-url" type="button">Copy Primary URL</button>
+              <span class="hint" id="tv-server-copy-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Network &amp; Security</h3>
+            <div class="form-grid">
+              <div class="field">
+                <label for="tv-server-host">Bind Address</label>
+                <select id="tv-server-host">
+                  <option value="0.0.0.0">LAN / All Interfaces (0.0.0.0)</option>
+                  <option value="127.0.0.1">Localhost Only (127.0.0.1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tv-server-port">Port (1024–65535)</label>
+                <input id="tv-server-port" type="text" spellcheck="false" placeholder="17846" />
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="tv-server-token">Optional Bearer Token</label>
+                <div style="display: flex; gap: 8px;">
+                  <input id="tv-server-token" type="password" spellcheck="false" placeholder="Leave blank for open LAN access" style="flex: 1;" />
+                  <button class="secondary-btn" id="btn-generate-tv-token" type="button">Generate</button>
+                  <button class="secondary-btn" id="btn-toggle-tv-token" type="button">Show</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>TV Features</h3>
+            <div class="settings-stack" style="margin-bottom: 14px;">
+              <label class="check">
+                <input type="checkbox" id="chk-tv-willblock" checked />
+                <span>Allow remote Willblock commercial detection (<code>POST /api/tv/willblock/classify</code>)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-tv-clutch" checked />
+                <span>Broadcast live Clutch &amp; Overtime alerts to connected TVs (SSE)</span>
+              </label>
+            </div>
+            <div class="drawer-actions">
+              <button class="primary-btn" id="btn-save-tv-server" type="button">Save &amp; Apply</button>
+              <span class="hint" id="tv-server-save-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Web App (LAN / Tailscale)</h3>
+            <div class="settings-stack" style="margin-bottom: 10px;">
+              <label class="check">
+                <input type="checkbox" id="chk-web-app-enabled" />
+                <span>Enable Browser Web App (accessible on local network and Tailscale)</span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="chk-web-app-require-pairing" checked />
+                <span>Require device pairing for LAN / Tailscale access (recommended)</span>
+              </label>
+            </div>
+            <p class="hint" id="web-app-status-text" style="margin-bottom: 10px;">Stopped (disabled by default)</p>
+
+            <div id="web-app-urls-wrap" class="hidden" style="margin-bottom: 12px;">
+              <label style="display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px;">Open In Browser (Local URL / Local Network / Tailscale):</label>
+              <div id="web-app-urls-list" class="settings-stack" style="gap: 6px;"></div>
+            </div>
+
+            <div class="drawer-actions">
+              <button class="secondary-btn" id="btn-refresh-web-app" type="button">Refresh Status</button>
+              <button class="secondary-btn" id="btn-copy-web-app-url" type="button">Copy Share URL</button>
+              <span class="hint" id="web-app-copy-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Device Pairing</h3>
+            <p class="hint" style="margin-bottom: 10px;">
+              Generate a short-lived code, then enter it in the browser Web App when prompted. Each paired browser gets its own revocable token. Media URLs use short-lived signed tokens.
+            </p>
+            <div class="drawer-actions" style="margin-bottom: 10px;">
+              <button class="secondary-btn" id="btn-create-pairing-code" type="button">Generate Pairing Code</button>
+              <button class="secondary-btn hidden" id="btn-cancel-pairing-code" type="button">Cancel Code</button>
+              <span class="hint" id="web-app-pairing-hint"></span>
+            </div>
+            <div id="web-app-pairing-code-wrap" class="hidden" style="margin-bottom: 12px;">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <code id="web-app-pairing-code" style="font-size:22px;letter-spacing:0.12em;padding:8px 12px;border-radius:8px;background:var(--surface-2);font-weight:800;"></code>
+                <span class="hint" id="web-app-pairing-expiry"></span>
+              </div>
+            </div>
+            <label style="display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px;">Paired Browsers / Devices</label>
+            <div id="web-app-paired-devices-list" class="settings-stack" style="gap: 6px;"></div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Web App Network &amp; Security</h3>
+            <div class="form-grid">
+              <div class="field">
+                <label for="web-app-host">Bind Address</label>
+                <select id="web-app-host">
+                  <option value="0.0.0.0">LAN / Tailscale / All Interfaces (0.0.0.0)</option>
+                  <option value="127.0.0.1">Localhost Only (127.0.0.1)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="web-app-port">Web App Port (1024–65535)</label>
+                <input id="web-app-port" type="text" spellcheck="false" placeholder="17847" />
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="web-app-token">Optional Web App Access Token</label>
+                <div style="display: flex; gap: 8px;">
+                  <input id="web-app-token" type="password" spellcheck="false" placeholder="Leave blank for open LAN / Tailscale access" style="flex: 1;" />
+                  <button class="secondary-btn" id="btn-generate-web-app-token" type="button">Generate</button>
+                  <button class="secondary-btn" id="btn-toggle-web-app-token" type="button">Show</button>
+                </div>
+              </div>
+            </div>
+            <p class="hint" style="margin-top: 10px;">
+              Open the displayed URL on your phone, tablet, or another computer. Tailscale URLs require Tailscale on both devices and the app bound to all interfaces. Set an optional token to protect the web app.
+            </p>
+            <div class="drawer-actions" style="margin-top: 14px;">
+              <button class="primary-btn" id="btn-save-web-app" type="button">Save &amp; Apply</button>
+              <span class="hint" id="web-app-save-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h3>Android TV Endpoints</h3>
+            <ul class="api-endpoints-list">
+              <li><code>GET /api/tv/health</code> — Server status, capabilities &amp; LAN URLs</li>
+              <li><code>GET /api/tv/scoreboard?league=nba|nfl</code> — Live scoreboard</li>
+              <li><code>POST /api/tv/resolve</code> — Scrape, probe &amp; return proxied HLS/DASH URLs</li>
+              <li><code>GET /api/tv/proxy?sid=…&amp;url=…</code> — Header-spoofing stream proxy</li>
+              <li><code>POST /api/tv/willblock/classify</code> — Server-side ResNet18 ad detection</li>
+              <li><code>POST /api/tv/willblock/mistake</code> — Save wrong-read frames for retraining</li>
+              <li><code>GET /api/tv/events</code> — Live Clutch &amp; Overtime SSE stream</li>
+            </ul>
+          </div>
+        </div>
+
         <!-- Section 9: External Frontend JS API -->
         <div class="settings-section" id="section-api">
           <h2>External Frontend JS API</h2>
@@ -677,6 +928,10 @@
               <div class="field">
                 <label for="api-token">Optional Bearer Token</label>
                 <input id="api-token" type="password" spellcheck="false" placeholder="Leave blank for no auth on localhost" />
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="api-allowed-origins">Allowed CORS Origins (optional, comma-separated)</label>
+                <input id="api-allowed-origins" type="text" spellcheck="false" placeholder="Blank = localhost only; e.g. http://192.168.1.20:3000, http://100.64.0.5:3000" />
               </div>
             </div>
 
@@ -746,7 +1001,7 @@
       <div class="scoreboard-shell">
         <div class="scoreboard-topbar">
           <div class="scoreboard-brand">
-            <span id="scoreboard-badge" class="scoreboard-badge" aria-hidden="true">NBA</span>
+            <span id="scoreboard-badge" class="scoreboard-badge" aria-hidden="true">HOME</span>
             <svg class="xmas-snowman-mascot xmas-only" viewBox="0 0 64 72" width="42" height="46" aria-hidden="true">
               <!-- Top hat -->
               <rect x="20" y="6" width="24" height="14" rx="2" fill="#1e293b" />
@@ -781,15 +1036,30 @@
               <circle cx="32" cy="62" r="1.6" fill="#1e293b" />
             </svg>
             <div>
-              <h1 id="scoreboard-title">NBA Scoreboard</h1>
+              <h1 id="scoreboard-title">Today's Events</h1>
               <p id="scoreboard-subtitle" class="scoreboard-subtitle">Loading games...</p>
             </div>
           </div>
 
           <div class="scoreboard-controls" role="toolbar" aria-label="Scoreboard controls">
             <div class="league-tabs" role="tablist" aria-label="Sports leagues">
-              <button id="tab-nba" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-league="nba">NBA</button>
+              <button id="tab-home" class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-league="home">Home</button>
+              <button id="tab-nba" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="nba">NBA</button>
               <button id="tab-nfl" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="nfl">NFL</button>
+              <button id="tab-big-events" class="tab-btn" type="button" role="tab" aria-selected="false" data-league="big-events">Big Events</button>
+              <select id="other-sport" class="tab-btn" aria-label="More sports">
+                <option value="">More sports</option>
+                <option value="soccer">Futbol</option>
+                <option value="ncaam">NCAA Men's Basketball</option>
+                <option value="ncaaw">NCAA Women's Basketball</option>
+                <option value="ncaaf">NCAA Football</option>
+                <option value="golf">Golf</option>
+                <option value="mma">UFC / MMA</option>
+                <option value="nhl">NHL</option>
+                <option value="mlb">MLB</option>
+                <option value="tennis">Tennis</option>
+                <option value="racing">Formula 1</option>
+              </select>
             </div>
             <button id="btn-multistream-watch" class="primary-btn hidden" type="button">Watch (0)</button>
             <button id="btn-menu-music" class="secondary-btn menu-music-btn" type="button" title="Mute menu music" aria-label="Mute menu music" aria-pressed="false">
@@ -806,6 +1076,31 @@
           </div>
         </div>
 
+        <!-- Cinematic featured event hero (tvOS-style) -->
+        <section id="scoreboard-hero" class="hero hidden" aria-label="Featured event">
+          <div class="hero-backdrop" aria-hidden="true"></div>
+          <div class="hero-art" id="hero-art" aria-hidden="true">
+            <img id="hero-logo-away" class="hero-team-logo" alt="" />
+            <span id="hero-fallback-away" class="hero-team-fallback hero-fallback-away hidden"></span>
+            <span class="hero-vs" id="hero-vs">VS</span>
+            <img id="hero-logo-home" class="hero-team-logo" alt="" />
+            <span id="hero-fallback-home" class="hero-team-fallback hero-fallback-home hidden"></span>
+          </div>
+          <div class="hero-content">
+            <div class="hero-meta">
+              <span class="hero-league-pill" id="hero-league">HOME</span>
+              <span class="status-pill upcoming" id="hero-status">Upcoming</span>
+              <span class="hero-series" id="hero-series"></span>
+            </div>
+            <h2 class="hero-title" id="hero-title">Today's Events</h2>
+            <p class="hero-desc" id="hero-desc"></p>
+            <div class="hero-actions">
+              <button id="btn-hero-watch" class="hero-btn hero-btn-primary" type="button"><span class="hero-play" aria-hidden="true">&#9654;</span> Watch Now</button>
+              <button id="btn-hero-multistream" class="hero-btn hero-btn-glass" type="button">+ Add to Multistream</button>
+            </div>
+          </div>
+        </section>
+
         <div id="scoreboard-error" class="scoreboard-error hidden" role="alert"></div>
         <div id="scoreboard-empty" class="scoreboard-empty hidden">
           <h2>No games scheduled today</h2>
@@ -815,7 +1110,7 @@
         <section id="games-grid" class="games-grid" aria-label="Games" role="grid"></section>
 
         <div class="scoreboard-footer">
-          <span class="scoreboard-hint">Arrows navigate grid &amp; top bar &bull; 1 / 2 league &bull; M mark multistream &bull; Enter play &bull; B borderless &bull; S settings &bull; R refresh</span>
+          <span class="scoreboard-hint">Arrows navigate grid &amp; top bar &bull; H home &bull; 1 / 2 league &bull; M mark multistream &bull; Enter play &bull; B borderless &bull; S settings &bull; R refresh</span>
           <div class="xmas-footer-village xmas-only" aria-hidden="true">
             <svg viewBox="0 0 180 48" width="160" height="42">
               <!-- Snow-dusted pine tree left -->
@@ -878,6 +1173,20 @@
         <div class="league-tabs" role="tablist" aria-label="Drawer league">
           <button id="drawer-tab-nba" class="tab-btn is-active" type="button" role="tab" aria-selected="true">NBA</button>
           <button id="drawer-tab-nfl" class="tab-btn" type="button" role="tab" aria-selected="false">NFL</button>
+          <select id="drawer-other-sport" class="tab-btn" aria-label="More sports">
+            <option value="">More sports</option>
+            <option value="big-events">Big Events</option>
+            <option value="soccer">Futbol</option>
+            <option value="ncaam">NCAA Men's Basketball</option>
+            <option value="ncaaw">NCAA Women's Basketball</option>
+            <option value="ncaaf">NCAA Football</option>
+            <option value="golf">Golf</option>
+            <option value="mma">UFC / MMA</option>
+            <option value="nhl">NHL</option>
+            <option value="mlb">MLB</option>
+            <option value="tennis">Tennis</option>
+            <option value="racing">Formula 1</option>
+          </select>
         </div>
         <button id="btn-drawer-refresh" class="secondary-btn" type="button">Refresh</button>
       </div>
@@ -888,8 +1197,11 @@
 
     <!-- Blank loading screen with random spinning icon and progress message -->
     <section id="loading-screen" class="hidden" aria-live="polite" aria-busy="true">
+      <button id="btn-loading-back" class="loading-back-btn" type="button" aria-label="Go back" title="Cancel and go back (Esc)">
+        <span aria-hidden="true">←</span> Back
+      </button>
       <div class="loading-stage">
-        <div class="loading-spinner-wrap">
+        <div class="loading-spinner-wrap" id="loading-spinner-wrap">
           <img id="loading-icon-img" class="loading-icon-spin" alt="Loading" />
         </div>
         <p id="loading-message" class="loading-message">Finding stream...</p>

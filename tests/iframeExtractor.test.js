@@ -24,9 +24,20 @@ test('extracts, filters ads/pixels, resolves relative URLs, and ranks player hig
 
   const res = extractIframesFromHtml(html, 'https://sports.example/watch/match-1', adBlocker);
   assert.equal(res.detectedGate, null);
-  assert.equal(res.candidates.length, 3);
+  assert.equal(res.candidates.length, 2);
   assert.equal(res.candidates[0].url, 'https://sports.example/embed/live-stream?ch=5');
   assert.equal(res.candidates[0].title, 'Main Player');
+});
+
+test('reads inline player sources and ignores chat and ad iframes', () => {
+  const html = `<iframe src="https://chat.streamfree.top/"></iframe>
+    <iframe src="https://bantertalks.com/c/sports"></iframe>
+    <iframe src="/ad.html"></iframe>
+    <script>const INITIAL_SOURCES = [];
+    const BACKUP_SOURCES = [{"name":"HD","url":"https://player.example/embed/game"}];
+    const MATCH_TS = 1;</script>`;
+  const result = extractIframesFromHtml(html, 'https://directory.example/player/game');
+  assert.deepEqual(result.candidates.map((item) => item.url), ['https://player.example/embed/game']);
 });
 
 test('detects CAPTCHA or anti-bot gate without returning false stream', () => {
@@ -34,6 +45,15 @@ test('detects CAPTCHA or anti-bot gate without returning false stream', () => {
   const res = extractIframesFromHtml(html, 'https://gated.example/live');
   assert.ok(res.detectedGate);
   assert.equal(res.candidates.length, 0);
+});
+
+test('extracts labeled outbound player links from an event page', () => {
+  const html = '<a class="stream-link" href="https://player.example/watch/123">Stream 1</a>'
+    + '<a class="nav-link" href="https://ads.example/offer">Advertise</a>';
+  const result = extractIframesFromHtml(html, 'https://schedule.example/game');
+  assert.equal(result.candidates.length, 0);
+  assert.equal(result.playerLinks.length, 1);
+  assert.equal(result.playerLinks[0].url, 'https://player.example/watch/123');
 });
 
 test('blocks ad redirects and off-site redirects during HTML inspect', async () => {

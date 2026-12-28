@@ -6,3 +6,8 @@ willblock/**/*.backup.pth
 willblock/**/*.tmp
 videos/*
 !videos/README.txt
+willblock/auto_datasets/
+willblock/models/
+willblock/*_vs_ad.onnx
+__pycache__/
+*.pyc

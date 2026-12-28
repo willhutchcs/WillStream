@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('willstream', {
   toggleSlotMute: (slotId) => ipcRenderer.invoke('stream:toggle-slot-mute', slotId),
   setStreamLayout: (mode) => ipcRenderer.invoke('stream:set-layout', mode),
   setPickerOpen: (open) => ipcRenderer.invoke('ui:set-picker-open', open),
+  setStreamLoading: (open) => ipcRenderer.invoke('ui:set-stream-loading', open),
   setMultistreamDrawer: (payload) => ipcRenderer.invoke('ui:set-multistream-drawer', payload),
   switchToNextBitrate: () => ipcRenderer.invoke('stream:switch-fallback'),
   dismissBufferingPrompt: () => ipcRenderer.invoke('stream:dismiss-buffering'),
@@ -28,8 +29,10 @@ contextBridge.exposeInMainWorld('willstream', {
   toggleManualAd: (slotId) => ipcRenderer.invoke('willblock:toggle-manual-ad', slotId),
   returnWillblockToStream: (slotId) => ipcRenderer.invoke('willblock:return-to-stream', slotId),
   reportWrongWillblockReading: (payload) => ipcRenderer.invoke('willblock:report-wrong', payload),
-  retrainWillblockModel: () => ipcRenderer.invoke('willblock:retrain'),
-  openWillblockTrainingDir: () => ipcRenderer.invoke('willblock:open-training-dir'),
+  retrainWillblockModel: (sport) => ipcRenderer.invoke('willblock:retrain', sport ? { sport } : {}),
+  openWillblockTrainingDir: (sport) => ipcRenderer.invoke('willblock:open-training-dir', sport ? { sport } : {}),
+  getWillblockModelStatus: () => ipcRenderer.invoke('willblock:get-model-status'),
+  rollbackWillblockModel: (sport) => ipcRenderer.invoke('willblock:rollback-model', sport ? { sport } : {}),
   setChatOverlayEnabled: (enabled) => ipcRenderer.invoke('chat:set-enabled', enabled),
   setMuted: (muted) => ipcRenderer.invoke('stream:set-muted', muted),
   setAutoPlayClick: (enabled) => ipcRenderer.invoke('stream:set-autoplay', enabled),
@@ -40,12 +43,26 @@ contextBridge.exposeInMainWorld('willstream', {
   setChromeHeight: (height) => ipcRenderer.invoke('window:set-chrome-height', height),
   setSettingsOpen: (open) => ipcRenderer.invoke('ui:set-settings-open', open),
   listLoadingIcons: () => ipcRenderer.invoke('ui:list-loading-icons'),
+  getUpdateState: () => ipcRenderer.invoke('update:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  dismissUpdate: () => ipcRenderer.invoke('update:dismiss'),
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggle-maximize'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
 
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
   updateApiSettings: (apiPatch) => ipcRenderer.invoke('api:update', apiPatch),
+  updateTvServerSettings: (tvPatch) => ipcRenderer.invoke('tv-server:update', tvPatch),
+  getTvServerStatus: () => ipcRenderer.invoke('tv-server:get-status'),
+  updateWebAppSettings: (webPatch) => ipcRenderer.invoke('web-app:update', webPatch),
+  getWebAppStatus: () => ipcRenderer.invoke('web-app:get-status'),
+  createWebAppPairingCode: (payload) => ipcRenderer.invoke('web-app:create-pairing-code', payload || {}),
+  cancelWebAppPairingCode: () => ipcRenderer.invoke('web-app:cancel-pairing-code'),
+  listPairedDevices: () => ipcRenderer.invoke('web-app:list-paired-devices'),
+  revokePairedDevice: (deviceId) => ipcRenderer.invoke('web-app:revoke-paired-device', deviceId),
+  getRecentLogs: (limit) => ipcRenderer.invoke('app:get-logs', limit),
+  getPerformanceSnapshot: () => ipcRenderer.invoke('app:get-performance'),
   updateProxy: (proxyPatch) => ipcRenderer.invoke('proxy:update', proxyPatch),
   checkProxyIp: () => ipcRenderer.invoke('proxy:check-ip'),
   savePreset: (preset) => ipcRenderer.invoke('presets:save', preset),
@@ -55,8 +72,10 @@ contextBridge.exposeInMainWorld('willstream', {
   toggleSource: (id, enabled) => ipcRenderer.invoke('sources:toggle', { id, enabled }),
   deleteSource: (id) => ipcRenderer.invoke('sources:delete', id),
   reloadSources: () => ipcRenderer.invoke('sources:reload'),
+  setAutomaticSources: (enabled) => ipcRenderer.invoke('sources:auto', enabled),
   openSourcesFile: () => ipcRenderer.invoke('sources:open-file'),
   searchAndProbeSources: (payload) => ipcRenderer.invoke('finder:search-and-probe', payload),
+  cancelFinder: () => ipcRenderer.invoke('finder:cancel'),
   getScoreboard: (payload) => ipcRenderer.invoke('scoreboard:get', payload),
 
   clearBlockedLog: () => ipcRenderer.invoke('adblock:clear-log'),
@@ -68,6 +87,11 @@ contextBridge.exposeInMainWorld('willstream', {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('stream:status', listener);
     return () => ipcRenderer.removeListener('stream:status', listener);
+  },
+  onStreamDiagnostic: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('stream:diagnostic', listener);
+    return () => ipcRenderer.removeListener('stream:diagnostic', listener);
   },
   onBufferingPrompt: (callback) => {
     const listener = (_event, data) => callback(data);
@@ -123,6 +147,11 @@ contextBridge.exposeInMainWorld('willstream', {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('window:state', listener);
     return () => ipcRenderer.removeListener('window:state', listener);
+  },
+  onUpdateState: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('update:state', listener);
+    return () => ipcRenderer.removeListener('update:state', listener);
   },
   onRemoteCommand: (callback) => {
     const listener = (_event, data) => callback(data);

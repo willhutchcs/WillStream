@@ -10,18 +10,38 @@ function buildFloatingNotifications({
 
   if (updateAlert && updateAlert.hasUpdate) {
     const behind = Number(updateAlert.behindCount) || 1;
+    const signed = updateAlert.kind === 'signed';
+    const release = updateAlert.kind === 'github-release' || updateAlert.kind === 'release';
+    const versionLabel = updateAlert.version || updateAlert.tagName || 'new';
+    const progress = Math.max(0, Math.min(100, Number(updateAlert.progress) || 0));
     const commitSuffix = updateAlert.latestMessage ? ` • ${updateAlert.latestMessage}` : '';
+    const releaseSubtitle = String(updateAlert.releaseNotes || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 110);
     const title = updateAlert.updating
-      ? 'Updating WillStream...'
-      : `Update Available (${behind} new ${behind === 1 ? 'commit' : 'commits'})`;
+      ? (release
+        ? (progress > 0 ? `Downloading update v${versionLabel} (${progress}%)...` : `Downloading update v${versionLabel}...`)
+        : signed ? 'Downloading verified update...' : 'Updating WillStream...')
+      : release
+        ? `Update Available (v${versionLabel})`
+        : signed
+          ? `Update Available (v${versionLabel})`
+          : `Update Available (${behind} new ${behind === 1 ? 'commit' : 'commits'})`;
     const subtitle = updateAlert.error
       ? `Update failed: ${updateAlert.error}`
       : updateAlert.updating
-        ? 'Pulling latest changes from GitHub and restarting...'
-        : `GitHub (${updateAlert.branch || 'main'})${commitSuffix}`;
+        ? (release
+          ? (progress > 0 ? `Downloading from GitHub Releases... ${progress}%` : 'Downloading from GitHub Releases...')
+          : signed ? 'Verifying signature and checksum...' : 'Pulling latest changes from GitHub and restarting...')
+        : release
+          ? (releaseSubtitle || `New version v${versionLabel} is available from GitHub Releases.`)
+          : signed
+            ? `Signed release (${updateAlert.branch || 'stable'})${commitSuffix}`
+            : `GitHub (${updateAlert.branch || 'main'})${commitSuffix}`;
 
     const buttons = updateAlert.updating
-      ? [{ id: 'busy', label: 'Updating...', tone: 'primary', disabled: true }]
+      ? [{ id: 'busy', label: release && progress > 0 ? `Downloading ${progress}%` : 'Updating...', tone: 'primary', disabled: true }]
       : [
           { id: 'update', label: 'Update Now', tone: 'primary' },
           { id: 'dismiss', label: 'Later', tone: 'muted' },
@@ -29,11 +49,11 @@ function buildFloatingNotifications({
 
     items.push({
       kind: 'update',
-      badge: 'GITHUB UPDATE',
+      badge: release ? 'APP UPDATE' : signed ? 'SIGNED UPDATE' : 'GITHUB UPDATE',
       isHot: false,
       isUpdate: true,
       icon: 'update',
-      branch: updateAlert.branch || 'main',
+      branch: updateAlert.branch || (signed || release ? 'stable' : 'main'),
       remoteSha: updateAlert.remoteSha || '',
       title,
       subtitle,

@@ -7,6 +7,7 @@ const {
   parseKeywords,
   extractMatchingLinksFromHtml,
   fetchAndScrapeSite,
+  searchJsonStreamCatalog,
 } = require('../src/core/siteScraper');
 
 test('parseKeywords splits comma and newline separated keywords cleanly', () => {
@@ -76,4 +77,66 @@ test('fetchAndScrapeSite blocks ad and off-site redirects while allowing same-si
   });
   assert.equal(okSite.matches.length, 1);
   assert.equal(okSite.matches[0].url, 'https://www.site.example/match/lakers-vs-heat');
+});
+
+test('marks JavaScript app shells for rendered discovery', async () => {
+  const response = await fetchAndScrapeSite('https://directory.example/', ['kentucky'], {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://directory.example/',
+      text: async () => '<html><div id="app"></div><script type="module" src="/assets/app.js"></script></html>',
+    }),
+  });
+  assert.equal(response.matches.length, 0);
+  assert.equal(response.dynamicShell, true);
+});
+
+test('discovers game URLs from a site JSON stream catalog', async () => {
+  const response = await fetchAndScrapeSite('https://directory.example/', ['kentucky'], {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://directory.example/',
+      text: async () => `<script>window.sfFetch('/streams')</script>`,
+    }),
+  });
+  assert.equal(response.jsonStreamCatalog, 'https://directory.example/streams');
+  assert.equal(response.matches.length, 0);
+  const matches = await searchJsonStreamCatalog('https://directory.example/', ['kentucky'], async (url) => {
+    assert.equal(url, 'https://directory.example/streams');
+    return {
+      ok: true,
+      json: async () => ({ streams: {
+        basketball: [
+          { name: 'Sacred Heart Pioneers vs Kentucky Wildcats', stream_key: 'sacred-heart-pioneers-vs-kentucky-wildcats' },
+          { name: 'Other Game', stream_key: 'other-game' },
+        ],
+      } }),
+    };
+  });
+  assert.deepEqual(matches.map((item) => item.url), ['https://directory.example/player/basketball/sacred-heart-pioneers-vs-kentucky-wildcats']);
+});
+
+test('discovers nested event and player URLs from an API-backed catalog', async () => {
+  const response = await fetchAndScrapeSite('https://ppv.example/', ['kentucky'], {
+    fetchImpl: async () => ({
+      ok: true, status: 200, url: 'https://ppv.example/',
+      text: async () => '<script>window.config={apiBase:"https://api.ppv.example/api"}</script>',
+    }),
+  });
+  assert.equal(response.jsonStreamCatalog, 'https://api.ppv.example/api/streams');
+  let calls = 0;
+  const matches = await searchJsonStreamCatalog('https://ppv.example/', ['kentucky'], async (url) => {
+    calls += 1;
+    assert.equal(url, response.jsonStreamCatalog);
+    if (calls === 1) return { ok: true, status: 204 };
+    return { ok: true, status: 200, json: async () => ({ streams: [{ streams: [{
+      name: 'Sacred Heart Pioneers at Kentucky Wildcats', uri_name: 'cbb/2026-12-22/shu-uk',
+      iframe: 'https://player.example/embed/shu-uk',
+      substreams: [{ uri_name: 'cbb/2026-12-22/shu-uk_540p', iframe: 'https://player.example/embed/shu-uk_540p' }],
+    }] }] }) };
+  }, response.jsonStreamCatalog);
+  assert.equal(calls, 2);
+  assert.deepEqual(matches.map(item => item.embedUrl), ['https://player.example/embed/shu-uk', 'https://player.example/embed/shu-uk_540p']);
 });

@@ -262,8 +262,77 @@ function extractMatchingLinksFromHtml(html, baseUrl, keywords, adBlocker = null)
  * @param {string[]} keywords
  * @param {{ adBlocker?: object | null, timeoutMs?: number, fetchImpl?: typeof fetch }} [options]
  */
+const listingCache = new Map();
+
+function looksLikeDynamicShell(html) {
+  const source = String(html || '');
+  return /<script[^>]+type=["']module["']|__NUXT_DATA__|__NEXT_DATA__|<div[^>]+id=["'](?:root|app|__next)["']/i.test(source);
+}
+
+function jsonStreamCatalogEndpoint(html, siteUrl) {
+  const source = String(html || '');
+  if (/(?:sfFetch|fetch)\s*\(\s*['"]\/streams['"]\s*\)/i.test(source)) {
+    return new URL('/streams', siteUrl).href;
+  }
+  const apiBase = source.match(/\bapiBase\s*:\s*["'](https?:\/\/[^"']+\/api)["']/i);
+  if (apiBase) {
+    const endpoint = new URL(`${apiBase[1]}/streams`);
+    if (isSameSiteFamily(endpoint.hostname, new URL(siteUrl).hostname)) return endpoint.href;
+  }
+  return '';
+}
+
+async function searchJsonStreamCatalog(siteUrl, keywords, fetchImpl = fetch, endpoint = new URL('/streams', siteUrl).href) {
+  let response;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    response = await fetchImpl(endpoint, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (response.status !== 204) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  if (!response.ok || response.status === 204) throw new Error(`Stream catalog returned HTTP ${response.status}`);
+  const data = await response.json();
+  const groups = data?.streams && typeof data.streams === 'object' ? data.streams : {};
+  const matches = [];
+  if (Array.isArray(groups)) {
+    for (const group of groups) {
+      for (const stream of Array.isArray(group.streams) ? group.streams : []) {
+        for (const source of [stream, ...(Array.isArray(stream.substreams) ? stream.substreams : [])]) {
+          const path = String(source.uri_name || '');
+          if (!/^[a-z0-9/_-]+$/i.test(path)) continue;
+          const url = new URL(`/live/${path}`, siteUrl).href;
+          const embedUrl = String(source.iframe || '');
+          if (!/^https?:\/\//i.test(embedUrl)) continue;
+          const title = String(stream.name || path);
+          const { matched, score } = scoreKeywordMatch(title, url, keywords);
+          if (score > 0) matches.push({ url, embedUrl, title, matchedKeywords: matched, score, sourceUrl: siteUrl });
+        }
+      }
+    }
+    return matches.sort((a, b) => b.score - a.score);
+  }
+  for (const [category, streams] of Object.entries(groups)) {
+    if (!/^[a-z0-9-]+$/i.test(category) || !Array.isArray(streams)) continue;
+    for (const stream of streams) {
+      const key = String(stream.stream_key || '');
+      if (!/^[a-z0-9-]+$/i.test(key)) continue;
+      const url = new URL(`/player/${category}/${key}`, siteUrl).href;
+      const title = String(stream.name || key);
+      const { matched, score } = scoreKeywordMatch(title, url, keywords);
+      if (score > 0) matches.push({ url, title, matchedKeywords: matched, score, sourceUrl: siteUrl });
+    }
+  }
+  return matches.sort((a, b) => b.score - a.score);
+}
+
 async function fetchAndScrapeSite(rawSiteUrl, keywords, options = {}) {
   const initialUrl = normalizeUrl(rawSiteUrl);
+  const cached = options.cacheListing && listingCache.get(initialUrl);
+  if (cached && Date.now() - cached.at < 45000) {
+    return { siteUrl: cached.url, status: 200, dynamicShell: looksLikeDynamicShell(cached.html), jsonStreamCatalog: jsonStreamCatalogEndpoint(cached.html, cached.url), ...extractMatchingLinksFromHtml(cached.html, cached.url, keywords, options.adBlocker || null) };
+  }
   const initialHost = new URL(initialUrl).hostname.toLowerCase();
   const timeoutMs = options.timeoutMs || 10000;
   const fetchFn = options.fetchImpl || fetch;
@@ -346,6 +415,10 @@ async function fetchAndScrapeSite(rawSiteUrl, keywords, options = {}) {
     const finalUrl = (response && response.url) || currentUrl;
     const html = await response.text();
     const { matches, detectedGate } = extractMatchingLinksFromHtml(html, finalUrl, keywords, adBlocker);
+    if (options.cacheListing && response.ok && !detectedGate && html.length < 2 * 1024 * 1024) {
+      if (listingCache.size >= 80) listingCache.delete(listingCache.keys().next().value);
+      listingCache.set(initialUrl, { url: finalUrl, html, at: Date.now() });
+    }
 
     if (detectedGate) {
       return { siteUrl: finalUrl, matches: [], detectedGate, status: response.status };
@@ -360,7 +433,7 @@ async function fetchAndScrapeSite(rawSiteUrl, keywords, options = {}) {
       };
     }
 
-    return { siteUrl: finalUrl, matches, detectedGate: null, status: response.status };
+    return { siteUrl: finalUrl, matches, detectedGate: null, status: response.status, dynamicShell: looksLikeDynamicShell(html), jsonStreamCatalog: jsonStreamCatalogEndpoint(html, finalUrl) };
   } finally {
     clearTimeout(timer);
   }
@@ -374,4 +447,5 @@ module.exports = {
   rankMatchedLinks,
   extractMatchingLinksFromHtml,
   fetchAndScrapeSite,
+  searchJsonStreamCatalog,
 };

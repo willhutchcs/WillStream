@@ -26,6 +26,8 @@ function makeMockElement({
   hasVideoChild = false,
   closestAnchor = null,
   closestControls = null,
+  innerText = '',
+  parentElement = null,
 } = {}) {
   const attrs = { ...initialAttrs };
   return {
@@ -33,6 +35,8 @@ function makeMockElement({
     className,
     id,
     target,
+    innerText,
+    parentElement,
     style: makeStyleProxy(),
     _computed: {
       display: 'block',
@@ -95,6 +99,12 @@ test('COSMETIC_SHIELD_SCRIPT neutralizes window.open, hides transparent overlays
     hasVideoChild: true,
   });
 
+  const pushPrompt = makeMockElement({
+    innerText: 'Attention! Confirm that you are OVER 18 and then click "ALLOW" to view the site.',
+    computed: { position: 'fixed', zIndex: '9999' },
+    rect: { width: 280, height: 210 },
+  });
+
   const appendedNodes = [];
   const sandbox = {
     URL,
@@ -115,7 +125,7 @@ test('COSMETIC_SHIELD_SCRIPT neutralizes window.open, hides transparent overlays
       documentElement: { appendChild: (n) => appendedNodes.push(n) },
       getElementById: () => null,
       createElement: () => ({ id: '', textContent: '' }),
-      querySelectorAll: () => [transparentOverlay, externalBanner, realPlayerWrapper],
+      querySelectorAll: () => [transparentOverlay, externalBanner, realPlayerWrapper, pushPrompt],
     },
   };
 
@@ -127,4 +137,5 @@ test('COSMETIC_SHIELD_SCRIPT neutralizes window.open, hides transparent overlays
   assert.equal(transparentOverlay.style._props.display, 'none');
   assert.equal(externalBanner.style._props.display, 'none');
   assert.equal(realPlayerWrapper.style._props.display, undefined);
+  assert.equal(pushPrompt.style._props.display, 'none');
 });

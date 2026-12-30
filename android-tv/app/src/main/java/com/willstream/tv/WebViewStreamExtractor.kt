@@ -520,7 +520,7 @@ object WebViewStreamExtractor {
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
                 try {
-                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_JAVASCRIPT)) {
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
                         androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, docStartShim, setOf("*"))
                     }
                 } catch (_: Exception) {

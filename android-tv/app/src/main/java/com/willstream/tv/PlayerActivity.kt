@@ -473,7 +473,7 @@ class PlayerActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         try {
-            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_JAVASCRIPT)) {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, antiSandboxShim, setOf("*"))
             }
         } catch (_: Exception) {

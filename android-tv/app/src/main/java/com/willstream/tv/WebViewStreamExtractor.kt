@@ -944,11 +944,29 @@ object WebViewStreamExtractor {
                             val raw = res.body?.string().orEmpty()
                             val headEnd = raw.lastIndexOf("</head>", ignoreCase = true)
                             val tail = if (headEnd >= 0) raw.substring(headEnd) else raw.takeLast(3000)
-                            val sbxIdx = raw.indexOf("Remove sandbox", ignoreCase = true)
-                            val sbxCtx = if (sbxIdx >= 0) raw.substring(maxOf(0, sbxIdx - 1200), minOf(raw.length, sbxIdx + 600)) else ""
-                            Log.i(DIAG_TAG, "probeEmbed rawTail ($cleanEmbedUrl) len=${raw.length}: ${tail.take(3500)}")
-                            if (sbxCtx.isNotBlank()) Log.i(DIAG_TAG, "probeEmbed rawSbx: $sbxCtx")
-                            ("TAIL:" + tail.take(1500) + if (sbxCtx.isNotBlank()) " || SBX:$sbxCtx" else "").replace(Regex("\\s+"), " ").take(2400)
+                            val bundlePath = if (tail.contains("/js/bundle-jw.js")) "/js/bundle-jw.js" else if (tail.contains("/js/bundle.js")) "/js/bundle.js" else ""
+                            var bundleSbx = ""
+                            if (bundlePath.isNotBlank()) {
+                                try {
+                                    val bUrl = java.net.URL(java.net.URL(cleanEmbedUrl), bundlePath).toString()
+                                    val bReq = okhttp3.Request.Builder().url(bUrl).header("User-Agent", DESKTOP_UA).header("Referer", cleanEmbedUrl).get().build()
+                                    http.newBuilder().callTimeout(4500L, TimeUnit.MILLISECONDS).build().newCall(bReq).execute().use { bRes ->
+                                        val bTxt = bRes.body?.string().orEmpty()
+                                        val p1 = bTxt.indexOf("Remove sandbox", ignoreCase = true)
+                                        val p2 = if (p1 >= 0) p1 else bTxt.indexOf("sandbox", ignoreCase = true)
+                                        if (p2 >= 0) {
+                                            bundleSbx = bTxt.substring(maxOf(0, p2 - 1800), minOf(bTxt.length, p2 + 800))
+                                        } else {
+                                            bundleSbx = "len=${bTxt.length} head=${bTxt.take(600)}"
+                                        }
+                                        Log.i(DIAG_TAG, "probeEmbed bundleSbx ($bUrl): $bundleSbx")
+                                    }
+                                } catch (be: Exception) {
+                                    bundleSbx = "bundleErr:${be.message}"
+                                }
+                            }
+                            Log.i(DIAG_TAG, "probeEmbed rawTail ($cleanEmbedUrl) len=${raw.length}: ${tail.take(2000)}")
+                            ("TAIL:" + tail.take(900) + if (bundleSbx.isNotBlank()) " || BUNDLE:$bundleSbx" else "").replace(Regex("\\s+"), " ").take(3200)
                         }
                 } catch (e: Exception) {
                     "rawTailErr:${e.message}"

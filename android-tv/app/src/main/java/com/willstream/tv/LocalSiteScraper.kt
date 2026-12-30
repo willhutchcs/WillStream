@@ -410,7 +410,7 @@ object LocalSiteScraper {
             )
         }
 
-        val initialHost = try { URI(site.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        var initialHost = try { URI(site.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         val client = http.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
@@ -448,8 +448,18 @@ object LocalSiteScraper {
                             return SiteScrapeResult(currentUrl, blockedRedirect = "Blocked ad redirect to $nextUrl", httpStatus = statusCode)
                         }
                         if (!LocalAdBlocker.isSameSiteFamily(nextHost, initialHost)) {
-                            Log.w(DIAG_TAG, "scrapeSite ${site.name} blocked off-site redirect $nextHost (from $initialHost)")
-                            return SiteScrapeResult(currentUrl, blockedRedirect = "Blocked off-site redirect to $nextHost", httpStatus = statusCode)
+                            val nextPath = try { URI(nextUrl).path.orEmpty() } catch (_: Exception) { "" }
+                            val curPath = try { URI(currentUrl).path.orEmpty() } catch (_: Exception) { "" }
+                            val isRootMigration = !site.automatic &&
+                                (nextPath.isEmpty() || nextPath == "/" || nextPath == curPath) &&
+                                NON_STREAM_LINK_HOSTS.none { LocalAdBlocker.matchesDomain(nextHost, it) }
+                            if (isRootMigration && nextHost.isNotBlank()) {
+                                Log.i(DIAG_TAG, "scrapeSite ${site.name} following domain migration $initialHost -> $nextHost")
+                                initialHost = nextHost
+                            } else {
+                                Log.w(DIAG_TAG, "scrapeSite ${site.name} blocked off-site redirect $nextHost (from $initialHost)")
+                                return SiteScrapeResult(currentUrl, blockedRedirect = "Blocked off-site redirect to $nextHost", httpStatus = statusCode)
+                            }
                         }
                         currentUrl = nextUrl
                     } else {

@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.TextureView
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -425,6 +426,12 @@ class PlayerActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if (consoleMessage != null) {
+                    Log.i("WillStreamDiag", "player.console [${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
         }
         val antiSandboxShim = """
             (function() {
@@ -442,14 +449,35 @@ class PlayerActivity : AppCompatActivity() {
                 });
               } catch(e) {}
               try {
-                var frms = document.querySelectorAll('iframe[sandbox]');
-                for (var f = 0; f < frms.length; f++) {
-                  frms[f].removeAttribute('sandbox');
-                  if (frms[f].src) { frms[f].src = frms[f].src; }
+                var strip = function(node) {
+                  if (!node || !node.querySelectorAll) return;
+                  if (node.tagName === 'IFRAME' && node.hasAttribute && node.hasAttribute('sandbox')) {
+                    node.removeAttribute('sandbox');
+                  }
+                  var frms = node.querySelectorAll('iframe[sandbox]');
+                  for (var f = 0; f < frms.length; f++) {
+                    frms[f].removeAttribute('sandbox');
+                    if (frms[f].src) { frms[f].src = frms[f].src; }
+                  }
+                };
+                strip(document);
+                if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+                  new MutationObserver(function(muts) {
+                    for (var i = 0; i < muts.length; i++) {
+                      var added = muts[i].addedNodes || [];
+                      for (var j = 0; j < added.length; j++) strip(added[j]);
+                    }
+                  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['sandbox'] });
                 }
               } catch(e) {}
             })();
         """.trimIndent()
+        try {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_JAVASCRIPT)) {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, antiSandboxShim, setOf("*"))
+            }
+        } catch (_: Exception) {
+        }
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 view?.evaluateJavascript(antiSandboxShim, null)
@@ -459,7 +487,10 @@ class PlayerActivity : AppCompatActivity() {
                 val url = request?.url?.toString().orEmpty()
                 if (request?.isForMainFrame == true) {
                     val host = try { URI(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                    if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) return true
+                    if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) {
+                        Log.w("WillStreamDiag", "player.blockedMainNav $url (host=$host initial=$initialHost)")
+                        return true
+                    }
                 }
                 return LocalAdBlocker.isBlocked(url)
             }
@@ -467,6 +498,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val url = request?.url?.toString().orEmpty()
                 return if (LocalAdBlocker.isBlocked(url)) {
+                    Log.i("WillStreamDiag", "player.blockedSubReq $url")
                     WebResourceResponse("text/plain", "utf-8", 200, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 } else null
             }
@@ -484,9 +516,16 @@ class PlayerActivity : AppCompatActivity() {
                           try { btns[j].click(); } catch(e) {}
                         }
                       }
+                      return JSON.stringify({
+                        vids: vids.length,
+                        iframes: document.querySelectorAll('iframe').length,
+                        text: ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 260)
+                      });
                     })();
                 """.trimIndent()
-                view?.evaluateJavascript(js, null)
+                view?.evaluateJavascript(js) { res ->
+                    Log.i("WillStreamDiag", "player.onPageFinished $url -> $res")
+                }
             }
         }
         slot.webView = wv

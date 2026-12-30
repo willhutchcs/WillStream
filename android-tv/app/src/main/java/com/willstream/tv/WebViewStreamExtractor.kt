@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -465,7 +466,44 @@ object WebViewStreamExtractor {
         val seenManifests = ConcurrentHashMap.newKeySet<String>()
         val manifestFoundLatch = CountDownLatch(1)
         val probeErrors = CopyOnWriteArrayList<String>()
+        val blockedSubs = CopyOnWriteArrayList<String>()
+        val consoleLogs = CopyOnWriteArrayList<String>()
         val pageFinishedFlag = AtomicBoolean(false)
+        val docStartShim = """
+            (function() {
+              try {
+                var noop = function() {};
+                var fakeWin = {
+                  closed: false, close: noop, focus: noop, blur: noop, postMessage: noop,
+                  location: { href: 'about:blank', replace: noop, assign: noop },
+                  document: { write: noop, writeln: noop, open: noop, close: noop }
+                };
+                Object.defineProperty(window, 'open', { configurable: true, writable: true, value: function() { return fakeWin; } });
+              } catch(e) {}
+              try {
+                var strip = function(node) {
+                  if (!node || !node.querySelectorAll) return;
+                  if (node.tagName === 'IFRAME' && node.hasAttribute && node.hasAttribute('sandbox')) {
+                    node.removeAttribute('sandbox');
+                  }
+                  var frms = node.querySelectorAll('iframe[sandbox]');
+                  for (var f = 0; f < frms.length; f++) {
+                    frms[f].removeAttribute('sandbox');
+                    if (frms[f].src) { frms[f].src = frms[f].src; }
+                  }
+                };
+                strip(document);
+                if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+                  new MutationObserver(function(muts) {
+                    for (var i = 0; i < muts.length; i++) {
+                      var added = muts[i].addedNodes || [];
+                      for (var j = 0; j < added.length; j++) strip(added[j]);
+                    }
+                  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['sandbox'] });
+                }
+              } catch(e) {}
+            })();
+        """.trimIndent()
 
         try {
             val readyLatch = CountDownLatch(1)
@@ -481,8 +519,20 @@ object WebViewStreamExtractor {
                 }
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+                try {
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_JAVASCRIPT)) {
+                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, docStartShim, setOf("*"))
+                    }
+                } catch (_: Exception) {
+                }
                 wv.webChromeClient = object : WebChromeClient() {
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+                    override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
+                        if (cm != null && consoleLogs.size < 8) {
+                            consoleLogs.add("${cm.messageLevel()}:${cm.message().take(120)}")
+                        }
+                        return super.onConsoleMessage(cm)
+                    }
                 }
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -520,7 +570,10 @@ object WebViewStreamExtractor {
                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                         val url = request?.url?.toString().orEmpty()
                         if (url.isBlank()) return null
-                        if (LocalAdBlocker.isBlocked(url)) return emptyBlockedResponse()
+                        if (LocalAdBlocker.isBlocked(url)) {
+                            if (blockedSubs.size < 8) blockedSubs.add(url.take(100))
+                            return emptyBlockedResponse()
+                        }
                         if (!STATIC_ASSET_REGEX.containsMatchIn(url) && MANIFEST_URL_REGEX.containsMatchIn(url)) {
                             if (seenManifests.add(url)) {
                                 val hdrs = request?.requestHeaders ?: emptyMap()
@@ -647,9 +700,11 @@ object WebViewStreamExtractor {
                   };
                   var s = scanDoc(document);
                   var netMans = (window.__wsNetManifests || []).slice(0, 12);
+                  var bodyText = ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 220);
                   return JSON.stringify({
                     url: location.href,
                     title: (document.title || '').slice(0, 80),
+                    bodyText: bodyText,
                     videoSrc: s.videoSrc,
                     width: s.vw,
                     height: s.vh,
@@ -671,6 +726,7 @@ object WebViewStreamExtractor {
             var observedWidth = 0
             var observedHeight = 0
             var lastTitle = ""
+            var lastBodyText = ""
             var lastVids = 0
             var lastIframes = 0
 
@@ -690,6 +746,7 @@ object WebViewStreamExtractor {
                         try {
                             val obj = JSONObject(domRaw)
                             lastTitle = obj.optString("title", "")
+                            lastBodyText = obj.optString("bodyText", "")
                             lastVids = obj.optInt("vids", 0)
                             lastIframes = obj.optInt("iframes", 0)
                             if (obj.optBoolean("hasPlayerDom", false)) embedHasPlayerDom = true
@@ -779,7 +836,7 @@ object WebViewStreamExtractor {
             }
 
             if (embedHasPlayerDom || capturedManifests.isNotEmpty()) {
-                val note = "manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes failures=${manifestFailures.joinToString(" | ")} errs=${probeErrors.joinToString(" | ")}"
+                val note = "manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes body=$lastBodyText blocked=${blockedSubs.joinToString(",")} console=${consoleLogs.joinToString(" | ")} failures=${manifestFailures.joinToString(" | ")} errs=${probeErrors.joinToString(" | ")}"
                 Log.i(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> embed-iframe ($note)")
                 return EmbedProbeResult(
                     ok = true,
@@ -797,7 +854,7 @@ object WebViewStreamExtractor {
                 )
             }
 
-            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
+            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle body=$lastBodyText vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; blocked=${blockedSubs.joinToString(",")}; console=${consoleLogs.joinToString(" | ")}; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
             Log.w(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> no-stream ($note)")
             return EmbedProbeResult(
                 ok = false,

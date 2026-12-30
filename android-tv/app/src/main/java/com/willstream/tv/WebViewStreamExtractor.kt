@@ -33,6 +33,7 @@ data class EmbedProbeResult(
     val height: Int = 0,
     val kind: String = "no-stream",
     val manifestUrl: String = "",
+    val embedUrl: String = "",
     val referer: String = "",
     val origin: String = "",
     val userAgent: String = "",
@@ -50,7 +51,7 @@ object WebViewStreamExtractor {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val MANIFEST_URL_REGEX = Regex(
-        """(?:\.m3u8|\.mpd|/m3u8|/manifest(?:[/?#.]|$)|master\.m3u8|playlist\.m3u8|chunklist)""",
+        """(?:\.m3u8|\.mpd|/m3u8|/manifest(?:[/?#.]|$)|master\.m3u8|playlist\.m3u8|chunklist|format=m3u8|type=m3u8|/hls/|\.isml/manifest)""",
         RegexOption.IGNORE_CASE
     )
     private val STATIC_ASSET_REGEX = Regex("""\.(?:js|css|png|jpg|jpeg|gif|webp|svg|woff2?|ttf|ico)(?:\?|$)""", RegexOption.IGNORE_CASE)
@@ -280,7 +281,7 @@ object WebViewStreamExtractor {
                   var list = document.querySelectorAll('iframe');
                   for (var i = 0; i < list.length; i++) {
                     var f = list[i];
-                    var src = f.getAttribute('src') || f.getAttribute('data-src') || '';
+                    var src = f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data-embed') || '';
                     if (src) frames.push({ src: src, title: f.title || '' });
                   }
                   return JSON.stringify({ url: location.href, html: html.slice(0, 60000), frames: frames });
@@ -299,6 +300,7 @@ object WebViewStreamExtractor {
                     val parsed = LocalIframeExtractor.extractFromHtml(html, currentUrl)
                     if (parsed.detectedGate != null) return emptyList()
                     if (parsed.candidates.isNotEmpty()) return parsed.candidates
+                    if (parsed.playerLinks.isNotEmpty()) return parsed.playerLinks
                     if (parsed.directPlayer) {
                         val host = try { URI(currentUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "stream" }
                         return listOf(ExtractedIframe(currentUrl, host, host, 50))
@@ -389,6 +391,7 @@ object WebViewStreamExtractor {
                 (function() {
                   try { window.open = function() { return null; }; } catch(e) {}
                   var vids = document.querySelectorAll('video');
+                  var iframes = document.querySelectorAll('iframe');
                   var videoSrc = '';
                   var vw = 0, vh = 0;
                   for (var i = 0; i < vids.length; i++) {
@@ -404,7 +407,7 @@ object WebViewStreamExtractor {
                       if (b && typeof b.click === 'function') { try { b.click(); } catch(e) {} }
                     }
                   }
-                  return JSON.stringify({ videoSrc: videoSrc, width: vw, height: vh });
+                  return JSON.stringify({ videoSrc: videoSrc, width: vw, height: vh, hasPlayerDom: (vids.length > 0 || iframes.length > 0) });
                 })()
             """.trimIndent()
 
@@ -412,6 +415,9 @@ object WebViewStreamExtractor {
             var bestProbe: ManifestProbeResult? = null
             var bestRef = embedUrl
             var bestOrig = originOf(embedUrl)
+            var embedHasPlayerDom = false
+            var observedWidth = 0
+            var observedHeight = 0
 
             for (attempt in 0 until 10) {
                 if (cancelled.get()) {
@@ -424,6 +430,10 @@ object WebViewStreamExtractor {
                     if (domRaw != null) {
                         try {
                             val obj = JSONObject(domRaw)
+                            if (obj.optBoolean("hasPlayerDom", false)) embedHasPlayerDom = true
+                            val w = obj.optInt("width", 0)
+                            val h = obj.optInt("height", 0)
+                            if (w > observedWidth) { observedWidth = w; observedHeight = h }
                             val videoSrc = obj.optString("videoSrc", "")
                             if (videoSrc.startsWith("http", true) && !videoSrc.startsWith("blob:", true) &&
                                 MANIFEST_URL_REGEX.containsMatchIn(videoSrc) && seenManifests.add(videoSrc)
@@ -459,10 +469,11 @@ object WebViewStreamExtractor {
                     return EmbedProbeResult(
                         ok = true,
                         bitrateBps = bestProbe.bitrateBps,
-                        width = bestProbe.width,
-                        height = bestProbe.height,
+                        width = if (bestProbe.width > 0) bestProbe.width else observedWidth,
+                        height = if (bestProbe.height > 0) bestProbe.height else observedHeight,
                         kind = bestProbe.kind,
                         manifestUrl = bestProbe.manifestUrl,
+                        embedUrl = embedUrl,
                         referer = bestRef,
                         origin = bestOrig,
                         userAgent = DESKTOP_UA,
@@ -475,12 +486,29 @@ object WebViewStreamExtractor {
                 return EmbedProbeResult(
                     ok = true,
                     bitrateBps = bestProbe.bitrateBps,
-                    width = bestProbe.width,
-                    height = bestProbe.height,
+                    width = if (bestProbe.width > 0) bestProbe.width else observedWidth,
+                    height = if (bestProbe.height > 0) bestProbe.height else observedHeight,
                     kind = bestProbe.kind,
                     manifestUrl = bestProbe.manifestUrl,
+                    embedUrl = embedUrl,
                     referer = bestRef,
                     origin = bestOrig,
+                    userAgent = DESKTOP_UA,
+                    elapsedMs = System.currentTimeMillis() - started
+                )
+            }
+
+            if (embedHasPlayerDom) {
+                return EmbedProbeResult(
+                    ok = true,
+                    bitrateBps = 0L,
+                    width = observedWidth,
+                    height = observedHeight,
+                    kind = "embed-iframe",
+                    manifestUrl = "",
+                    embedUrl = embedUrl,
+                    referer = referer.ifBlank { embedUrl },
+                    origin = originOf(referer.ifBlank { embedUrl }),
                     userAgent = DESKTOP_UA,
                     elapsedMs = System.currentTimeMillis() - started
                 )
@@ -489,7 +517,7 @@ object WebViewStreamExtractor {
             return EmbedProbeResult(
                 ok = false,
                 kind = "no-stream",
-                error = "No direct HLS/DASH manifest detected in embedded player.",
+                error = "No playable iframe or HLS/DASH stream detected.",
                 elapsedMs = System.currentTimeMillis() - started
             )
         } catch (e: Exception) {

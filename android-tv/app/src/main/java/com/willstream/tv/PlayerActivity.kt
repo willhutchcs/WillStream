@@ -1,15 +1,24 @@
 package com.willstream.tv
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.Log
 import android.view.KeyEvent
 import android.view.TextureView
 import android.view.View
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -29,9 +38,11 @@ import androidx.media3.ui.PlayerView
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URI
 import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
@@ -49,6 +60,7 @@ class PlayerActivity : AppCompatActivity() {
         val playerView: PlayerView,
         val player: ExoPlayer,
         val headers: SlotRequestHeaders = SlotRequestHeaders(),
+        var webView: WebView? = null,
         var candidateIndex: Int = 0,
         var consecutiveAds: Int = 0,
         var adBlocked: Boolean = false,
@@ -347,34 +359,123 @@ class PlayerActivity : AppCompatActivity() {
         slot.playbackEvents.clear()
 
         val targetUrl = cand.proxyUrl.ifBlank { cand.manifestUrl }
-        if (cand.proxyUrl.isBlank()) {
-            slot.headers.referer = cand.referer
-            slot.headers.origin = cand.origin
-            slot.headers.userAgent = cand.userAgent
-        } else {
-            slot.headers.referer = ""
-            slot.headers.origin = ""
-            slot.headers.userAgent = ""
+        if (targetUrl.isNotBlank()) {
+            destroySlotWebView(slot)
+            slot.playerView.visibility = View.VISIBLE
+            if (cand.proxyUrl.isBlank()) {
+                slot.headers.referer = cand.referer
+                slot.headers.origin = cand.origin
+                slot.headers.userAgent = cand.userAgent
+            } else {
+                slot.headers.referer = ""
+                slot.headers.origin = ""
+                slot.headers.userAgent = ""
+            }
+            recordDiagnosticEvent(slot, "candidate-selected", JSONObject()
+                .put("candidateIndex", index)
+                .put("candidateCount", slot.payload.candidates.size)
+                .put("streamKind", cand.kind)
+                .put("host", Uri.parse(targetUrl).host.orEmpty()))
+            val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
+            val streamKind = cand.kind.lowercase()
+            when {
+                streamKind.startsWith("hls") || streamKind == "m3u8" ->
+                    mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                streamKind == "dash" || streamKind == "mpd" ->
+                    mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+            }
+            val mediaItem = mediaItemBuilder.build()
+            slot.player.setMediaItem(mediaItem)
+            slot.player.prepare()
+            slot.player.playWhenReady = true
+        } else if (cand.sourceUrl.isNotBlank()) {
+            slot.player.stop()
+            slot.player.clearMediaItems()
+            slot.playerView.visibility = View.GONE
+            recordDiagnosticEvent(slot, "candidate-selected", JSONObject()
+                .put("candidateIndex", index)
+                .put("candidateCount", slot.payload.candidates.size)
+                .put("streamKind", cand.kind.ifBlank { "embed-iframe" })
+                .put("host", Uri.parse(cand.sourceUrl).host.orEmpty()))
+            loadIframeIntoSlot(slot, cand)
         }
-        recordDiagnosticEvent(slot, "candidate-selected", JSONObject()
-            .put("candidateIndex", index)
-            .put("candidateCount", slot.payload.candidates.size)
-            .put("streamKind", cand.kind)
-            .put("host", Uri.parse(targetUrl).host.orEmpty()))
-        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(targetUrl))
-        val streamKind = cand.kind.lowercase()
-        when {
-            streamKind.startsWith("hls") || streamKind == "m3u8" ->
-                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            streamKind == "dash" || streamKind == "mpd" ->
-                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-        }
-        val mediaItem = mediaItemBuilder.build()
-        slot.player.setMediaItem(mediaItem)
-        slot.player.prepare()
-        slot.player.playWhenReady = true
         updateControlsText()
         syncWillblockOverlay()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun loadIframeIntoSlot(slot: SlotRuntime, cand: StreamCandidate) {
+        destroySlotWebView(slot)
+        val embedUrl = cand.sourceUrl
+        val initialHost = try { URI(embedUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val wv = WebView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.setSupportMultipleWindows(true)
+            if (cand.userAgent.isNotBlank()) {
+                settings.userAgentString = cand.userAgent
+            }
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+        }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                if (request?.isForMainFrame == true) {
+                    val host = try { URI(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                    if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) return true
+                }
+                return LocalAdBlocker.isBlocked(url)
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val url = request?.url?.toString().orEmpty()
+                return if (LocalAdBlocker.isBlocked(url)) {
+                    WebResourceResponse("text/plain", "utf-8", 200, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                } else null
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val js = """
+                    (function() {
+                      try { window.open = function() { return null; }; } catch(e) {}
+                      var vids = document.querySelectorAll('video');
+                      for (var i = 0; i < vids.length; i++) {
+                        try { vids[i].play().catch(function(){}); } catch(e) {}
+                      }
+                      var btns = document.querySelectorAll('button,.vjs-big-play-button,.plyr__control,.play-btn');
+                      if (vids.length === 0 || (vids[0] && vids[0].paused)) {
+                        for (var j = 0; j < btns.length && j < 4; j++) {
+                          try { btns[j].click(); } catch(e) {}
+                        }
+                      }
+                    })();
+                """.trimIndent()
+                view?.evaluateJavascript(js, null)
+            }
+        }
+        slot.webView = wv
+        slot.container.addView(wv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val headers = if (cand.referer.isNotBlank()) mapOf("Referer" to cand.referer) else emptyMap()
+        wv.loadUrl(embedUrl, headers)
+    }
+
+    private fun destroySlotWebView(slot: SlotRuntime) {
+        val wv = slot.webView ?: return
+        slot.webView = null
+        try {
+            slot.container.removeView(wv)
+            wv.stopLoading()
+            wv.loadUrl("about:blank")
+            wv.destroy()
+        } catch (_: Exception) {
+        }
     }
 
     private fun switchToNextCandidate(slot: SlotRuntime?) {
@@ -445,6 +546,10 @@ class PlayerActivity : AppCompatActivity() {
         for ((i, slot) in slots.withIndex()) {
             val activeAudio = !isMuted && i == focusedIndex && !showAdMusic
             slot.player.volume = if (activeAudio) 1f else 0f
+            slot.webView?.evaluateJavascript(
+                "document.querySelectorAll('video,audio').forEach(function(m){m.muted=${!activeAudio};});",
+                null
+            )
         }
         if (showAdMusic) {
             startAdMusic()
@@ -455,6 +560,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun checkBuffering() {
         val s = focusedSlot() ?: return
+        if (s.webView != null) return
         if (
             s.player.playWhenReady &&
             s.player.playbackState == Player.STATE_READY &&
@@ -492,6 +598,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun sampleStability(slot: SlotRuntime) {
+        if (slot.webView != null) return
         val now = System.currentTimeMillis()
         val elapsed = (now - slot.lastSampleAt).coerceIn(0L, 4000L)
         slot.lastSampleAt = now
@@ -677,7 +784,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun pollWillblock() {
         if (!prefs.willblockEnabled || willblockBusy) return
         val s = focusedSlot() ?: return
-        if (s.manualAd || !s.player.isPlaying) return
+        if (s.webView != null || s.manualAd || !s.player.isPlaying) return
         if (!prefs.standaloneMode && !s.payload.isNba) return
 
         val textureView = s.playerView.videoSurfaceView as? TextureView ?: return
@@ -765,6 +872,7 @@ class PlayerActivity : AppCompatActivity() {
         val sessionIds = slots.flatMap { it.payload.candidates.mapNotNull { c -> c.proxySessionId.takeIf(String::isNotBlank) } }
         for (slot in slots) {
             sendStability(slot)
+            destroySlotWebView(slot)
             slot.player.release()
         }
         slots.clear()

@@ -531,7 +531,7 @@ class MainActivity : AppCompatActivity() {
         loadingIcon.setImageDrawable(null)
         val showSpinnerPictures = loadingSpinnerPicturesEnabled
         loadingIcon.visibility = if (showSpinnerPictures) View.VISIBLE else View.GONE
-        loadingSpinner.visibility = if (showSpinnerPictures) View.VISIBLE else View.GONE
+        loadingSpinner.visibility = View.GONE
 
         if (showSpinnerPictures && prefs.standaloneMode && cachedAssetIcons.isNotEmpty()) {
             val iconName = cachedAssetIcons.random()

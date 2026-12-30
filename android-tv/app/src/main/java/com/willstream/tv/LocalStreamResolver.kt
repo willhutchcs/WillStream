@@ -125,7 +125,7 @@ class LocalStreamResolver(
                 return StreamResolution(ArrayList(), err)
             }
 
-            onProgress("Extracting players from ${matchedPages.size} match link(s)\u2026")
+            onProgress("Extracting iframe sources from ${matchedPages.size} match link(s)\u2026")
             val assembled = ArrayList<EmbedTarget>()
             val seenEmbeds = HashSet<String>()
 
@@ -141,6 +141,11 @@ class LocalStreamResolver(
                     val out = ArrayList<EmbedTarget>()
                     for (c in staticExt.candidates) {
                         out.add(EmbedTarget(page.url, c.url, staticExt.sourceUrl, "${page.title} (${c.hostname})", page.siteName, page.sourceUrl))
+                    }
+                    if (out.isEmpty()) {
+                        for (c in staticExt.playerLinks) {
+                            out.add(EmbedTarget(page.url, c.url, staticExt.sourceUrl, "${page.title} (${c.hostname})", page.siteName, page.sourceUrl))
+                        }
                     }
                     if (out.isEmpty() && staticExt.directPlayer) {
                         out.add(EmbedTarget(page.url, page.url, page.sourceUrl, page.title, page.siteName, page.sourceUrl))
@@ -183,7 +188,7 @@ class LocalStreamResolver(
                 if (pickedEmbeds.add(t.embedUrl)) targetsToProbe.add(t)
             }
 
-            onProgress("Probing bitrates 0/${targetsToProbe.size}\u2026")
+            onProgress("Probing ${targetsToProbe.size} iframe(s) for best stream\u2026")
             var probedDone = 0
             val probeFutures = targetsToProbe.map { target ->
                 pool.submit(Callable {
@@ -197,6 +202,7 @@ class LocalStreamResolver(
                             height = m.height,
                             kind = m.kind,
                             manifestUrl = m.manifestUrl,
+                            embedUrl = target.embedUrl,
                             referer = target.referer,
                             error = m.error,
                             elapsedMs = m.elapsedMs
@@ -212,7 +218,7 @@ class LocalStreamResolver(
                     }
                     synchronized(this) {
                         probedDone += 1
-                        onProgress("Probing bitrates $probedDone/${targetsToProbe.size}\u2026")
+                        onProgress("Probing iframe streams $probedDone/${targetsToProbe.size}\u2026")
                     }
                     ProbedEntry(target, probe)
                 })
@@ -223,7 +229,7 @@ class LocalStreamResolver(
                 if (cancelled.get()) return StreamResolution(ArrayList(), "Cancelled")
                 try {
                     val item = f.get()
-                    if (item.probe.ok && item.probe.manifestUrl.isNotBlank()) {
+                    if (item.probe.ok && (item.probe.manifestUrl.isNotBlank() || item.probe.embedUrl.isNotBlank())) {
                         probed.add(item)
                     }
                 } catch (_: Exception) {
@@ -231,11 +237,12 @@ class LocalStreamResolver(
             }
 
             if (probed.isEmpty()) {
-                return StreamResolution(ArrayList(), "Matched players did not expose a playable HLS/DASH stream.")
+                return StreamResolution(ArrayList(), "Matched players did not expose a playable stream or iframe.")
             }
 
             probed.sortWith(
-                compareByDescending<ProbedEntry> { sourceStore.candidateScore(it.target.embedUrl, it.probe.bitrateBps, it.probe.ok) }
+                compareByDescending<ProbedEntry> { it.probe.manifestUrl.isNotBlank() }
+                    .thenByDescending { sourceStore.candidateScore(it.target.embedUrl, it.probe.bitrateBps, it.probe.ok) }
                     .thenByDescending { it.probe.bitrateBps }
                     .thenByDescending { it.probe.width * it.probe.height }
                     .thenBy { it.probe.elapsedMs }
@@ -273,7 +280,7 @@ class LocalStreamResolver(
                         manifestUrl = entry.probe.manifestUrl,
                         referer = entry.probe.referer,
                         origin = entry.probe.origin,
-                        sourceUrl = entry.target.embedUrl,
+                        sourceUrl = entry.probe.embedUrl.ifBlank { entry.target.embedUrl },
                         listingSourceUrl = entry.target.siteUrl,
                         stability = stab,
                         userAgent = entry.probe.userAgent

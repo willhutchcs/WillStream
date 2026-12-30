@@ -91,7 +91,8 @@ test('Android TV tvOS redesign and remote navigation wiring', () => {
   const apiClient = read('java/com/willstream/tv/ApiClient.kt');
   assert.match(apiClient, /loadingSpinnerPicturesEnabled/);
   assert.match(models, /loadingSpinnerPicturesEnabled/);
-  assert.match(mainActivity, /loadingSpinner\.visibility = if \(showSpinnerPictures\)/);
+  assert.match(mainActivity, /loadingIcon\.visibility = if \(showSpinnerPictures\)/);
+  assert.match(mainActivity, /loadingSpinner\.visibility = View\.GONE/);
 
   // Standalone mode wiring: local scoreboards, resolver, WebView extractor, and ONNX Willblock.
   assert.match(settingsLayout, /android:id="@\+id\/chkStandaloneMode"/);

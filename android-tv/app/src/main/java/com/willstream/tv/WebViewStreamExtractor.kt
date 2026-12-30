@@ -942,10 +942,13 @@ object WebViewStreamExtractor {
                     http.newBuilder().callTimeout(4000L, TimeUnit.MILLISECONDS).build()
                         .newCall(reqB.get().build()).execute().use { res ->
                             val raw = res.body?.string().orEmpty()
-                            val headEnd = raw.indexOf("</head>", ignoreCase = true)
-                            val tail = if (headEnd >= 0) raw.substring(headEnd) else raw.takeLast(2500)
-                            Log.i(DIAG_TAG, "probeEmbed rawTail ($cleanEmbedUrl): ${tail.take(3500)}")
-                            tail.replace(Regex("\\s+"), " ").take(2000)
+                            val headEnd = raw.lastIndexOf("</head>", ignoreCase = true)
+                            val tail = if (headEnd >= 0) raw.substring(headEnd) else raw.takeLast(3000)
+                            val sbxIdx = raw.indexOf("Remove sandbox", ignoreCase = true)
+                            val sbxCtx = if (sbxIdx >= 0) raw.substring(maxOf(0, sbxIdx - 1200), minOf(raw.length, sbxIdx + 600)) else ""
+                            Log.i(DIAG_TAG, "probeEmbed rawTail ($cleanEmbedUrl) len=${raw.length}: ${tail.take(3500)}")
+                            if (sbxCtx.isNotBlank()) Log.i(DIAG_TAG, "probeEmbed rawSbx: $sbxCtx")
+                            ("TAIL:" + tail.take(1500) + if (sbxCtx.isNotBlank()) " || SBX:$sbxCtx" else "").replace(Regex("\\s+"), " ").take(2400)
                         }
                 } catch (e: Exception) {
                     "rawTailErr:${e.message}"

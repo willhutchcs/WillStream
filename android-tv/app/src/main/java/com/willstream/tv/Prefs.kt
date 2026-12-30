@@ -34,6 +34,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_LOADING_SPINNERS, true)
         set(value) = sp.edit().putBoolean(KEY_LOADING_SPINNERS, value).apply()
 
+    var cloudflareDohEnabled: Boolean
+        get() = sp.getBoolean(KEY_CLOUDFLARE_DOH, true)
+        set(value) = sp.edit().putBoolean(KEY_CLOUDFLARE_DOH, value).apply()
+
     var serverUrl: String
         get() = sp.getString(KEY_SERVER_URL, "http://192.168.0.98:17846")!!.trim().trimEnd('/')
         set(value) = sp.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
@@ -72,6 +76,7 @@ class Prefs(context: Context) {
         private const val KEY_AUTO_CATALOG_DEFAULT_OFF_MIGRATED = "auto_catalog_default_off_migrated"
         private const val KEY_CUSTOM_SOURCES = "custom_sources_text"
         private const val KEY_LOADING_SPINNERS = "loading_spinners_enabled"
+        private const val KEY_CLOUDFLARE_DOH = "cloudflare_doh_enabled"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_TOKEN = "token"
         private const val KEY_GITHUB_UPDATE_TOKEN = "github_update_token"

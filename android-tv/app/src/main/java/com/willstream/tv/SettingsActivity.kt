@@ -40,6 +40,7 @@ class SettingsActivity : AppCompatActivity() {
         val chkStandaloneMode: CheckBox = findViewById(R.id.chkStandaloneMode)
         val chkAutoCatalog: CheckBox = findViewById(R.id.chkAutoCatalog)
         val chkLoadingSpinners: CheckBox = findViewById(R.id.chkLoadingSpinners)
+        val chkCloudflareDoh: CheckBox = findViewById(R.id.chkCloudflareDoh)
         val inputCustomSources: EditText = findViewById(R.id.inputCustomSources)
         val btnRefreshCatalog: Button = findViewById(R.id.btnRefreshCatalog)
         val catalogStatusText: TextView = findViewById(R.id.catalogStatusText)
@@ -60,6 +61,7 @@ class SettingsActivity : AppCompatActivity() {
         chkStandaloneMode.isChecked = prefs.standaloneMode
         chkAutoCatalog.isChecked = prefs.autoCatalogEnabled
         chkLoadingSpinners.isChecked = prefs.loadingSpinnersEnabled
+        chkCloudflareDoh.isChecked = prefs.cloudflareDohEnabled
         inputCustomSources.setText(prefs.customSourcesText)
         inputUrl.setText(prefs.serverUrl)
         inputToken.setText(prefs.token)
@@ -111,6 +113,7 @@ class SettingsActivity : AppCompatActivity() {
             prefs.standaloneMode = chkStandaloneMode.isChecked
             prefs.autoCatalogEnabled = chkAutoCatalog.isChecked
             prefs.loadingSpinnersEnabled = chkLoadingSpinners.isChecked
+            prefs.cloudflareDohEnabled = chkCloudflareDoh.isChecked
             prefs.customSourcesText = inputCustomSources.text.toString()
             prefs.serverUrl = inputUrl.text.toString().trim().ifEmpty { getString(R.string.default_server_url) }
             prefs.token = inputToken.text.toString().trim()
@@ -147,7 +150,7 @@ class SettingsActivity : AppCompatActivity() {
                 } else false
             }
         }
-        bindVerticalFocus(inputCustomSources, chkLoadingSpinners, btnRefreshCatalog)
+        bindVerticalFocus(inputCustomSources, chkCloudflareDoh, btnRefreshCatalog)
         bindVerticalFocus(inputUrl, btnRefreshCatalog, inputToken)
         bindVerticalFocus(inputToken, inputUrl, btnTestConnection)
         bindVerticalFocus(inputGithubUpdateToken, btnTestConnection, updateButton)

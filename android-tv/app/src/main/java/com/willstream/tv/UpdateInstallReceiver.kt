@@ -22,7 +22,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
-                Toast.makeText(context, "WillStream TV updated.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "WillStream updated.", Toast.LENGTH_LONG).show()
             }
 
             else -> {

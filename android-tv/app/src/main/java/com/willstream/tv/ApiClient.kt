@@ -1,11 +1,15 @@
 package com.willstream.tv
 
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.dnsoverhttps.DnsOverHttps
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -16,7 +20,44 @@ data class StreamResolution(
 )
 
 class ApiClient(private val prefs: Prefs) {
+    private val bootstrapHttp: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val cloudflareDoh: DnsOverHttps by lazy {
+        DnsOverHttps.Builder()
+            .client(bootstrapHttp)
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1"),
+            )
+            .build()
+    }
+
+    private val smartDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val lower = hostname.lowercase()
+            val isLocalOrIp = !lower.contains('.') ||
+                lower == "localhost" ||
+                lower.endsWith(".local") ||
+                lower.endsWith(".lan") ||
+                lower.endsWith(".home") ||
+                lower.all { it.isDigit() || it == '.' || it == ':' }
+            if (!prefs.cloudflareDohEnabled || isLocalOrIp || lower == "cloudflare-dns.com") {
+                return Dns.SYSTEM.lookup(hostname)
+            }
+            return try {
+                cloudflareDoh.lookup(hostname)
+            } catch (_: Exception) {
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+    }
+
     val http: OkHttpClient = OkHttpClient.Builder()
+        .dns(smartDns)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)

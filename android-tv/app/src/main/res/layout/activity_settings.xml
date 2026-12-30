@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="20dp"
-            android:text="Standalone TV Mode or optional WillStream Home Server connection"
+            android:text="Standalone Mode or optional WillStream Home Server connection"
             android:textColor="@color/text_muted"
             android:textSize="13sp" />
 
@@ -46,7 +46,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="6dp"
-                android:text="Standalone TV Mode"
+                android:text="Standalone Mode"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -95,11 +95,29 @@
                 android:checked="true"
                 android:focusable="true"
                 android:minHeight="44dp"
-                android:nextFocusDown="@id/inputCustomSources"
+                android:nextFocusDown="@id/chkCloudflareDoh"
                 android:nextFocusUp="@id/chkAutoCatalog"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
                 android:text="Show loading spinner pictures"
+                android:textColor="@color/setting_row_text"
+                android:textSize="14sp" />
+
+            <CheckBox
+                android:id="@+id/chkCloudflareDoh"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/setting_row_bg"
+                android:buttonTint="@color/accent_bright"
+                android:checked="true"
+                android:focusable="true"
+                android:minHeight="44dp"
+                android:nextFocusDown="@id/inputCustomSources"
+                android:nextFocusUp="@id/chkLoadingSpinners"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="Use Cloudflare 1.1.1.1 DNS-over-HTTPS (bypasses ISP DNS blocks)"
                 android:textColor="@color/setting_row_text"
                 android:textSize="14sp" />
 
@@ -122,7 +140,7 @@
                 android:hint="https://ppv.st/"
                 android:inputType="textMultiLine|textUri"
                 android:nextFocusDown="@id/btnRefreshCatalog"
-                android:nextFocusUp="@id/chkLoadingSpinners"
+                android:nextFocusUp="@id/chkCloudflareDoh"
                 android:padding="12dp"
                 android:textColor="@color/text_primary"
                 android:textColorHint="@color/text_muted"

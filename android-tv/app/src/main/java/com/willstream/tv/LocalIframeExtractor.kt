@@ -1,5 +1,6 @@
 package com.willstream.tv
 
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -20,10 +21,17 @@ data class PageExtractResult(
     val playerLinks: List<ExtractedIframe> = emptyList(),
     val directPlayer: Boolean = false,
     val detectedGate: String? = null,
-    val error: String = ""
+    val error: String = "",
+    val httpStatus: Int = 0,
+    val htmlLength: Int = 0,
+    val rawIframeUrls: List<String> = emptyList(),
+    val filteredReasons: List<String> = emptyList(),
+    val htmlPreview: String = ""
 )
 
 object LocalIframeExtractor {
+
+    private const val DIAG_TAG = "WillStreamDiag"
 
     private val NON_STREAM_HOSTS = setOf(
         "google.com", "www.google.com", "recaptcha.net", "hcaptcha.com",
@@ -101,17 +109,38 @@ object LocalIframeExtractor {
         val className: String = ""
     )
 
-    private fun rankItems(rawItems: List<RawIframeDesc>, baseUrl: String): List<ExtractedIframe> {
+    private fun rankItemsWithDebug(
+        rawItems: List<RawIframeDesc>,
+        baseUrl: String,
+        filteredReasons: MutableList<String>? = null
+    ): List<ExtractedIframe> {
         val seen = HashSet<String>()
         val out = ArrayList<ExtractedIframe>()
         for (raw in rawItems) {
-            val resolved = resolveIframeUrl(raw.rawSrc, baseUrl) ?: continue
+            val resolved = resolveIframeUrl(raw.rawSrc, baseUrl)
+            if (resolved == null) {
+                filteredReasons?.add("${raw.rawSrc.take(80)} [bad-url]")
+                continue
+            }
             if (!seen.add(resolved)) continue
             val host = try { URI(resolved).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-            if (host.isEmpty() || NON_STREAM_HOSTS.any { LocalAdBlocker.matchesDomain(host, it) }) continue
+            if (host.isEmpty()) {
+                filteredReasons?.add("$resolved [empty-host]")
+                continue
+            }
+            if (NON_STREAM_HOSTS.any { LocalAdBlocker.matchesDomain(host, it) }) {
+                filteredReasons?.add("$resolved [non-stream-host:$host]")
+                continue
+            }
             val text = "$resolved ${raw.title} ${raw.id} ${raw.className}"
-            if (NOISE_TEXT.containsMatchIn(text)) continue
-            if (LocalAdBlocker.isBlocked(resolved)) continue
+            if (NOISE_TEXT.containsMatchIn(text)) {
+                filteredReasons?.add("$resolved [noise-text]")
+                continue
+            }
+            if (LocalAdBlocker.isBlocked(resolved)) {
+                filteredReasons?.add("$resolved [ad-blocked:$host]")
+                continue
+            }
             val score = scoreCandidate(resolved, raw.title, raw.id, raw.className, raw.allow, raw.allowFullscreen, raw.width, raw.height)
             out.add(ExtractedIframe(resolved, host, raw.title.ifBlank { host }, score))
         }
@@ -173,12 +202,21 @@ object LocalIframeExtractor {
             }
         }
 
+        val filteredReasons = ArrayList<String>()
+        val candidates = rankItemsWithDebug(rawItems, baseUrl, filteredReasons)
+        val rankedPlayerLinks = rankItemsWithDebug(playerLinks, baseUrl, filteredReasons).take(12)
+        val rawIframeUrls = rawItems.map { it.rawSrc.take(140) }.take(12)
+
         return PageExtractResult(
             sourceUrl = baseUrl,
-            candidates = rankItems(rawItems, baseUrl),
-            playerLinks = rankItems(playerLinks, baseUrl).take(12),
+            candidates = candidates,
+            playerLinks = rankedPlayerLinks,
             directPlayer = hasDirect,
-            detectedGate = gate
+            detectedGate = gate,
+            htmlLength = html.length,
+            rawIframeUrls = rawIframeUrls,
+            filteredReasons = filteredReasons.take(12),
+            htmlPreview = if (candidates.isEmpty() && rankedPlayerLinks.isEmpty() && !hasDirect) LocalSiteScraper.compactPreview(html, 400) else ""
         )
     }
 
@@ -196,12 +234,14 @@ object LocalIframeExtractor {
             var status = 0
             for (hop in 0..5) {
                 if (LocalAdBlocker.isBlocked(currentUrl)) {
+                    Log.w(DIAG_TAG, "extractIframes blocked ad URL $currentUrl")
                     return PageExtractResult(currentUrl, error = "Blocked ad URL")
                 }
                 val b = Request.Builder()
                     .url(currentUrl)
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36")
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    .header("Accept-Language", "en-US,en;q=0.9")
                 if (referer.isNotBlank()) b.header("Referer", referer)
                 client.newCall(b.get().build()).execute().use { res ->
                     status = res.code
@@ -214,7 +254,8 @@ object LocalIframeExtractor {
                         val nextUrl = URL(URL(currentUrl), loc).toString()
                         val nextHost = URI(nextUrl).host?.lowercase().orEmpty()
                         if (LocalAdBlocker.isBlocked(nextUrl) || !LocalAdBlocker.isSameSiteFamily(nextHost, initialHost)) {
-                            return PageExtractResult(currentUrl, error = "Blocked redirect to $nextHost")
+                            Log.w(DIAG_TAG, "extractIframes blocked redirect $currentUrl -> $nextHost")
+                            return PageExtractResult(currentUrl, error = "Blocked redirect to $nextHost", httpStatus = status)
                         }
                         currentUrl = nextUrl
                     } else {
@@ -223,13 +264,18 @@ object LocalIframeExtractor {
                 }
                 if (status !in 300..399) break
             }
-            val parsed = extractFromHtml(html, currentUrl)
+            val parsed = extractFromHtml(html, currentUrl).copy(httpStatus = status)
+            Log.i(
+                DIAG_TAG,
+                "extractIframes $currentUrl: HTTP=$status htmlLen=${html.length} rawIframes=${parsed.rawIframeUrls.size} cands=${parsed.candidates.size} pLinks=${parsed.playerLinks.size} direct=${parsed.directPlayer} gate=${parsed.detectedGate}"
+            )
             if (parsed.detectedGate != null) return parsed.copy(candidates = emptyList())
             if (status !in 200..299 && parsed.candidates.isEmpty()) {
                 return parsed.copy(error = "HTTP $status")
             }
             parsed
         } catch (e: Exception) {
+            Log.w(DIAG_TAG, "extractIframes $pageUrl exception: ${e.message}")
             PageExtractResult(pageUrl, error = e.message ?: "Extract failed")
         }
     }

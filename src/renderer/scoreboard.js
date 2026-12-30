@@ -131,6 +131,8 @@
     drawerGames: [],
     refreshTimer: null,
     toastTimer: null,
+    lastRenderedLeague: null,
+    lastRenderedSnapshot: '',
     isLoading: false,
     isFinding: false,
   };
@@ -1232,9 +1234,20 @@
       if (state.league !== requestedLeague) return;
 
       dom.errorBanner?.classList.add('hidden');
-      state.games = (payload.games || []).map((g) => ({ ...g, league: g.league || requestedLeague }));
-      renderGames();
-      updateSummaryText(payload);
+      const nextGames = (payload.games || []).map((g) => ({ ...g, league: g.league || requestedLeague }));
+      const nextSnapshot = JSON.stringify(nextGames);
+      const gamesUnchanged = (
+        isAutoRefresh
+        && state.lastRenderedLeague === requestedLeague
+        && state.lastRenderedSnapshot === nextSnapshot
+      );
+      if (!gamesUnchanged) {
+        state.games = nextGames;
+        state.lastRenderedLeague = requestedLeague;
+        state.lastRenderedSnapshot = nextSnapshot;
+        renderGames();
+        updateSummaryText(payload);
+      }
     } catch (err) {
       if (state.league !== requestedLeague) return;
       if (dom.errorBanner) {

@@ -21,11 +21,22 @@ class GameAdapter(
     private var queuedIds: Set<String> = emptySet()
 
     fun submit(newGames: List<GameInfo>, newQueuedIds: Set<String>) {
-        val sameIds = games.size == newGames.size && games.indices.all { games[it].gameId == newGames[it].gameId }
+        val nextQueued = newQueuedIds.toSet()
+        if (games == newGames && queuedIds == nextQueued) return
+        val oldGames = games
+        val oldQueued = queuedIds
+        val sameIds = oldGames.size == newGames.size && oldGames.indices.all { oldGames[it].gameId == newGames[it].gameId }
         games = newGames
-        queuedIds = newQueuedIds.toSet()
+        queuedIds = nextQueued
         if (sameIds && games.isNotEmpty()) {
-            notifyItemRangeChanged(0, games.size)
+            for (i in games.indices) {
+                val id = games[i].gameId
+                if (oldGames[i] != games[i]) {
+                    notifyItemChanged(i)
+                } else if (oldQueued.contains(id) != nextQueued.contains(id)) {
+                    notifyItemChanged(i, PAYLOAD_QUEUE)
+                }
+            }
         } else {
             notifyDataSetChanged()
         }

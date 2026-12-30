@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private var cachedAssetIcons: List<String> = emptyList()
     private var loadingSpinnerPicturesEnabled = true
     private var currentGames: List<GameInfo> = emptyList()
+    private var renderedLeague: String? = null
     private var heroGameId: String? = null
     private var lastFocusedGameId: String? = null
     private var pendingFocus = true
@@ -481,20 +482,28 @@ class MainActivity : AppCompatActivity() {
                     clutchToast.visibility = View.VISIBLE
                 }
                 emptyState.visibility = if (games.isEmpty() && error == null) View.VISIBLE else View.GONE
-                val keepFocusedGameId = if (gamesGrid.hasFocus()) lastFocusedGameId else null
-                currentGames = games
-                adapter.submit(games, queuedGames.keys)
-                if (games.isEmpty()) {
-                    updateHero(null)
-                    return@post
-                }
-                val heroGame = games.firstOrNull { it.gameId == lastFocusedGameId } ?: games.first()
-                updateHero(heroGame)
-                if (pendingFocus) {
+                val gamesChanged = renderedLeague != requestedLeague || games != currentGames
+                if (gamesChanged) {
+                    val keepFocusedGameId = if (gamesGrid.hasFocus()) lastFocusedGameId else null
+                    renderedLeague = requestedLeague
+                    currentGames = games
+                    adapter.submit(games, queuedGames.keys)
+                    if (games.isEmpty()) {
+                        updateHero(null)
+                        return@post
+                    }
+                    val heroGame = games.firstOrNull { it.gameId == lastFocusedGameId } ?: games.first()
+                    updateHero(heroGame)
+                    if (pendingFocus) {
+                        pendingFocus = false
+                        focusGameCard(heroGame.gameId)
+                    } else if (keepFocusedGameId != null && games.any { it.gameId == keepFocusedGameId }) {
+                        focusGameCard(keepFocusedGameId)
+                    }
+                } else if (pendingFocus && games.isNotEmpty()) {
                     pendingFocus = false
+                    val heroGame = games.firstOrNull { it.gameId == lastFocusedGameId } ?: games.first()
                     focusGameCard(heroGame.gameId)
-                } else if (keepFocusedGameId != null && games.any { it.gameId == keepFocusedGameId }) {
-                    focusGameCard(keepFocusedGameId)
                 }
             }
         }
@@ -625,6 +634,14 @@ class MainActivity : AppCompatActivity() {
                     api.resolveGame(game, maxResults = 5)
                 }
                 val candidates = resolution.candidates
+                if (resolution.diagnosticsJson.isNotBlank()) {
+                    prefs.lastStreamDiagnostic = resolution.diagnosticsJson
+                    if (candidates.isEmpty()) {
+                        Log.e("WillStreamDiag", resolution.diagnosticsJson)
+                    } else {
+                        Log.i("WillStreamDiag", "Resolved ${game.shortMatchup()} (${candidates.size} candidate(s)); diagnostics saved")
+                    }
+                }
                 if (candidates.isNotEmpty()) {
                     payloads.add(
                         StreamSlotPayload(
@@ -647,8 +664,10 @@ class MainActivity : AppCompatActivity() {
                             .put("error", resolution.error ?: "Not found")
                             .toString(2)
                     }
-                    prefs.lastStreamDiagnostic = report
-                    Log.e("WillStreamDiag", report)
+                    if (resolution.diagnosticsJson.isBlank()) {
+                        prefs.lastStreamDiagnostic = report
+                        Log.e("WillStreamDiag", report)
+                    }
                     if (!standalone) api.reportStreamDiagnostic(report)
                     errors.add("${game.shortMatchup()}: ${resolution.error ?: "Not found"} (details saved in Settings > Diagnostics)")
                 }

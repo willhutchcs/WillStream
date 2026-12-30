@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Log
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,10 +39,13 @@ data class EmbedProbeResult(
     val origin: String = "",
     val userAgent: String = "",
     val error: String = "",
-    val elapsedMs: Long = 0L
+    val elapsedMs: Long = 0L,
+    val debugNote: String = ""
 )
 
 object WebViewStreamExtractor {
+
+    private const val DIAG_TAG = "WillStreamDiag"
 
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
@@ -125,11 +129,24 @@ object WebViewStreamExtractor {
         context: Context,
         site: SourceSite,
         keywords: List<String>,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        onDebug: ((JSONObject) -> Unit)? = null
     ): List<MatchedPage> {
-        if (!acquireSlot(cancelled)) return emptyList()
+        val dbg = JSONObject().put("site", site.name).put("url", site.url)
+        if (!acquireSlot(cancelled)) {
+            onDebug?.invoke(dbg.put("error", "cancelled-before-slot"))
+            return emptyList()
+        }
         val wvRef = AtomicReference<WebView?>(null)
         val initialHost = try { URI(site.url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val blockedNavs = CopyOnWriteArrayList<String>()
+        var lastUrl = site.url
+        var lastHtmlLen = 0
+        var lastAnchorCount = 0
+        var lastSafeCount = 0
+        var lastUnmatched: List<String> = emptyList()
+        var lastPreview = ""
+        var lastGate: String? = null
 
         try {
             val readyLatch = CountDownLatch(1)
@@ -151,6 +168,7 @@ object WebViewStreamExtractor {
                         if (request?.isForMainFrame == true) {
                             val host = try { URI(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                             if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) {
+                                if (blockedNavs.size < 8) blockedNavs.add(url.take(120))
                                 return true
                             }
                         }
@@ -166,18 +184,21 @@ object WebViewStreamExtractor {
                 wvRef.set(wv)
                 readyLatch.countDown()
             }
-            if (!readyLatch.await(3000L, TimeUnit.MILLISECONDS)) return emptyList()
+            if (!readyLatch.await(3000L, TimeUnit.MILLISECONDS)) {
+                onDebug?.invoke(dbg.put("error", "webview-init-timeout"))
+                return emptyList()
+            }
 
             val domScript = """
                 (function() {
                   var html = document.documentElement ? document.documentElement.outerHTML : '';
                   var links = [];
-                  var anchors = document.querySelectorAll('a[href]');
+                  var anchors = document.querySelectorAll('a[href], [data-href], [data-url]');
                   for (var i = 0; i < anchors.length && i < 400; i++) {
                     var a = anchors[i];
-                    var href = a.getAttribute('href') || '';
+                    var href = a.getAttribute('href') || a.getAttribute('data-href') || a.getAttribute('data-url') || '';
                     if (!href) continue;
-                    var p = a.closest('div,li,tr,article');
+                    var p = a.closest('div,li,tr,article,section');
                     var ct = p ? (p.innerText || p.textContent || '') : '';
                     links.push({
                       href: href,
@@ -186,20 +207,29 @@ object WebViewStreamExtractor {
                       title: a.getAttribute('title') || a.getAttribute('aria-label') || ''
                     });
                   }
-                  return JSON.stringify({ url: location.href, htmlSample: html.slice(0, 45000), rawLinks: links });
+                  return JSON.stringify({ url: location.href, htmlLength: html.length, htmlSample: html.slice(0, 45000), rawLinks: links });
                 })()
             """.trimIndent()
 
-            for (attempt in 0 until 9) {
-                if (cancelled.get()) return emptyList()
+            for (attempt in 0 until 10) {
+                if (cancelled.get()) {
+                    onDebug?.invoke(dbg.put("error", "cancelled"))
+                    return emptyList()
+                }
                 Thread.sleep(450L)
                 val wv = wvRef.get() ?: break
                 val raw = evalJsSync(wv, domScript) ?: continue
                 try {
                     val obj = JSONObject(raw)
                     val htmlSample = obj.optString("htmlSample", "")
-                    if (LocalIframeExtractor.detectAntiBotGate(htmlSample) != null) return emptyList()
-                    val pageUrl = obj.optString("url", site.url)
+                    lastHtmlLen = obj.optInt("htmlLength", htmlSample.length)
+                    lastUrl = obj.optString("url", site.url)
+                    lastGate = LocalIframeExtractor.detectAntiBotGate(htmlSample)
+                    if (lastGate != null) {
+                        Log.w(DIAG_TAG, "wv.scrapeSite ${site.name} ($lastUrl) gate=$lastGate")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("htmlLength", lastHtmlLen).put("gate", lastGate))
+                        return emptyList()
+                    }
                     val arr = obj.optJSONArray("rawLinks") ?: JSONArray()
                     val rawLinks = ArrayList<RawLink>(arr.length())
                     for (i in 0 until arr.length()) {
@@ -213,13 +243,40 @@ object WebViewStreamExtractor {
                             )
                         )
                     }
-                    val ranked = LocalSiteScraper.rankMatchedLinks(rawLinks, pageUrl, keywords, site.name)
-                    if (ranked.isNotEmpty()) return ranked
+                    val summary = LocalSiteScraper.rankMatchedLinksDetailed(rawLinks, lastUrl, keywords, site.name)
+                    lastAnchorCount = summary.rawAnchorsCount
+                    lastSafeCount = summary.safeAnchorsCount
+                    lastUnmatched = summary.unmatchedSamples
+                    lastPreview = LocalSiteScraper.compactPreview(htmlSample, 350)
+                    if (summary.matches.isNotEmpty()) {
+                        Log.i(DIAG_TAG, "wv.scrapeSite ${site.name} ($lastUrl) attempt=$attempt anchors=$lastAnchorCount matches=${summary.matches.size}")
+                        onDebug?.invoke(
+                            dbg.put("finalUrl", lastUrl)
+                                .put("attempt", attempt)
+                                .put("htmlLength", lastHtmlLen)
+                                .put("rawAnchors", lastAnchorCount)
+                                .put("safeAnchors", lastSafeCount)
+                                .put("matches", summary.matches.size)
+                        )
+                        return summary.matches
+                    }
                 } catch (_: Exception) {
                 }
             }
+            Log.i(DIAG_TAG, "wv.scrapeSite ${site.name} ($lastUrl) no-match htmlLen=$lastHtmlLen rawAnchors=$lastAnchorCount safeAnchors=$lastSafeCount")
+            dbg.put("finalUrl", lastUrl)
+                .put("htmlLength", lastHtmlLen)
+                .put("rawAnchors", lastAnchorCount)
+                .put("safeAnchors", lastSafeCount)
+                .put("matches", 0)
+            if (blockedNavs.isNotEmpty()) dbg.put("blockedNavs", JSONArray(blockedNavs.toList()))
+            if (lastUnmatched.isNotEmpty()) dbg.put("unmatchedSamples", JSONArray(lastUnmatched.take(8)))
+            if (lastPreview.isNotBlank()) dbg.put("htmlPreview", lastPreview)
+            onDebug?.invoke(dbg)
             return emptyList()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(DIAG_TAG, "wv.scrapeSite ${site.name} exception: ${e.message}")
+            onDebug?.invoke(dbg.put("error", e.message ?: "scrape-exception"))
             return emptyList()
         } finally {
             destroyWebView(wvRef)
@@ -232,11 +289,21 @@ object WebViewStreamExtractor {
         context: Context,
         pageUrl: String,
         referer: String,
-        cancelled: AtomicBoolean
+        cancelled: AtomicBoolean,
+        onDebug: ((JSONObject) -> Unit)? = null
     ): List<ExtractedIframe> {
-        if (!acquireSlot(cancelled)) return emptyList()
+        val dbg = JSONObject().put("pageUrl", pageUrl)
+        if (!acquireSlot(cancelled)) {
+            onDebug?.invoke(dbg.put("error", "cancelled-before-slot"))
+            return emptyList()
+        }
         val wvRef = AtomicReference<WebView?>(null)
         val initialHost = try { URI(pageUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val blockedNavs = CopyOnWriteArrayList<String>()
+        var lastUrl = pageUrl
+        var lastHtmlLen = 0
+        var lastDomFramesCount = 0
+        var lastPreview = ""
 
         try {
             val readyLatch = CountDownLatch(1)
@@ -257,7 +324,10 @@ object WebViewStreamExtractor {
                         val url = request?.url?.toString().orEmpty()
                         if (request?.isForMainFrame == true) {
                             val host = try { URI(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                            if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) return true
+                            if (LocalAdBlocker.isBlocked(url) || !LocalAdBlocker.isSameSiteFamily(host, initialHost)) {
+                                if (blockedNavs.size < 8) blockedNavs.add(url.take(120))
+                                return true
+                            }
                         }
                         return LocalAdBlocker.isBlocked(url)
                     }
@@ -272,7 +342,10 @@ object WebViewStreamExtractor {
                 wvRef.set(wv)
                 readyLatch.countDown()
             }
-            if (!readyLatch.await(3000L, TimeUnit.MILLISECONDS)) return emptyList()
+            if (!readyLatch.await(3000L, TimeUnit.MILLISECONDS)) {
+                onDebug?.invoke(dbg.put("error", "webview-init-timeout"))
+                return emptyList()
+            }
 
             val inspectJs = """
                 (function() {
@@ -281,35 +354,82 @@ object WebViewStreamExtractor {
                   var list = document.querySelectorAll('iframe');
                   for (var i = 0; i < list.length; i++) {
                     var f = list[i];
-                    var src = f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data-embed') || '';
+                    var src = f.src || f.getAttribute('src') || f.getAttribute('data-src') || f.getAttribute('data-embed') || '';
                     if (src) frames.push({ src: src, title: f.title || '' });
                   }
-                  return JSON.stringify({ url: location.href, html: html.slice(0, 60000), frames: frames });
+                  return JSON.stringify({ url: location.href, htmlLength: html.length, html: html.slice(0, 60000), frames: frames });
                 })()
             """.trimIndent()
 
             for (attempt in 0 until 8) {
-                if (cancelled.get()) return emptyList()
+                if (cancelled.get()) {
+                    onDebug?.invoke(dbg.put("error", "cancelled"))
+                    return emptyList()
+                }
                 Thread.sleep(450L)
                 val wv = wvRef.get() ?: break
                 val raw = evalJsSync(wv, inspectJs) ?: continue
                 try {
                     val obj = JSONObject(raw)
                     val html = obj.optString("html", "")
-                    val currentUrl = obj.optString("url", pageUrl)
-                    val parsed = LocalIframeExtractor.extractFromHtml(html, currentUrl)
-                    if (parsed.detectedGate != null) return emptyList()
-                    if (parsed.candidates.isNotEmpty()) return parsed.candidates
-                    if (parsed.playerLinks.isNotEmpty()) return parsed.playerLinks
+                    lastHtmlLen = obj.optInt("htmlLength", html.length)
+                    lastUrl = obj.optString("url", pageUrl)
+                    val framesArr = obj.optJSONArray("frames") ?: JSONArray()
+                    lastDomFramesCount = framesArr.length()
+                    lastPreview = LocalSiteScraper.compactPreview(html, 350)
+
+                    val parsed = LocalIframeExtractor.extractFromHtml(html, lastUrl)
+                    if (parsed.detectedGate != null) {
+                        Log.w(DIAG_TAG, "wv.extractIframes $lastUrl gate=${parsed.detectedGate}")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("htmlLength", lastHtmlLen).put("gate", parsed.detectedGate))
+                        return emptyList()
+                    }
+                    if (parsed.candidates.isNotEmpty()) {
+                        Log.i(DIAG_TAG, "wv.extractIframes $lastUrl attempt=$attempt candidates=${parsed.candidates.size}")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("attempt", attempt).put("htmlLength", lastHtmlLen).put("candidates", parsed.candidates.size))
+                        return parsed.candidates
+                    }
+                    // Also check live DOM iframe `src` properties directly if HTML parsing missed them
+                    val domCandidates = ArrayList<ExtractedIframe>()
+                    for (i in 0 until framesArr.length()) {
+                        val fObj = framesArr.optJSONObject(i) ?: continue
+                        val rawSrc = fObj.optString("src", "")
+                        val resolved = LocalIframeExtractor.resolveIframeUrl(rawSrc, lastUrl) ?: continue
+                        val host = try { URI(resolved).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                        if (host.isBlank() || LocalAdBlocker.isBlocked(resolved)) continue
+                        domCandidates.add(ExtractedIframe(resolved, host, fObj.optString("title", "").ifBlank { host }, 20))
+                    }
+                    if (domCandidates.isNotEmpty()) {
+                        Log.i(DIAG_TAG, "wv.extractIframes $lastUrl attempt=$attempt domFrames=${domCandidates.size}")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("attempt", attempt).put("htmlLength", lastHtmlLen).put("domFrames", domCandidates.size))
+                        return domCandidates
+                    }
+                    if (parsed.playerLinks.isNotEmpty()) {
+                        Log.i(DIAG_TAG, "wv.extractIframes $lastUrl attempt=$attempt playerLinks=${parsed.playerLinks.size}")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("attempt", attempt).put("htmlLength", lastHtmlLen).put("playerLinks", parsed.playerLinks.size))
+                        return parsed.playerLinks
+                    }
                     if (parsed.directPlayer) {
-                        val host = try { URI(currentUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "stream" }
-                        return listOf(ExtractedIframe(currentUrl, host, host, 50))
+                        val host = try { URI(lastUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "stream" }
+                        Log.i(DIAG_TAG, "wv.extractIframes $lastUrl attempt=$attempt directPlayer=true")
+                        onDebug?.invoke(dbg.put("finalUrl", lastUrl).put("attempt", attempt).put("htmlLength", lastHtmlLen).put("directPlayer", true))
+                        return listOf(ExtractedIframe(lastUrl, host, host, 50))
                     }
                 } catch (_: Exception) {
                 }
             }
+            Log.i(DIAG_TAG, "wv.extractIframes $lastUrl none found (htmlLen=$lastHtmlLen domFrames=$lastDomFramesCount)")
+            dbg.put("finalUrl", lastUrl)
+                .put("htmlLength", lastHtmlLen)
+                .put("domFrames", lastDomFramesCount)
+                .put("candidates", 0)
+            if (blockedNavs.isNotEmpty()) dbg.put("blockedNavs", JSONArray(blockedNavs.toList()))
+            if (lastPreview.isNotBlank()) dbg.put("htmlPreview", lastPreview)
+            onDebug?.invoke(dbg)
             return emptyList()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(DIAG_TAG, "wv.extractIframes $pageUrl exception: ${e.message}")
+            onDebug?.invoke(dbg.put("error", e.message ?: "extract-exception"))
             return emptyList()
         } finally {
             destroyWebView(wvRef)
@@ -412,6 +532,7 @@ object WebViewStreamExtractor {
             """.trimIndent()
 
             val triedManifests = HashSet<String>()
+            val manifestFailures = ArrayList<String>()
             var bestProbe: ManifestProbeResult? = null
             var bestRef = embedUrl
             var bestOrig = originOf(embedUrl)
@@ -462,6 +583,8 @@ object WebViewStreamExtractor {
                         bestProbe = measured
                         bestRef = pair.first
                         bestOrig = pair.second
+                    } else if (!measured.ok && manifestFailures.size < 6) {
+                        manifestFailures.add("${mUrl.take(90)} => ${measured.error}")
                     }
                 }
 
@@ -499,6 +622,8 @@ object WebViewStreamExtractor {
             }
 
             if (embedHasPlayerDom) {
+                val note = "manifestsSeen=${capturedManifests.size} failures=${manifestFailures.size}"
+                Log.i(DIAG_TAG, "probeEmbed $embedUrl -> embed-iframe ($note)")
                 return EmbedProbeResult(
                     ok = true,
                     bitrateBps = 0L,
@@ -510,15 +635,19 @@ object WebViewStreamExtractor {
                     referer = referer.ifBlank { embedUrl },
                     origin = originOf(referer.ifBlank { embedUrl }),
                     userAgent = DESKTOP_UA,
-                    elapsedMs = System.currentTimeMillis() - started
+                    elapsedMs = System.currentTimeMillis() - started,
+                    debugNote = note
                 )
             }
 
+            val note = "manifestsSeen=${capturedManifests.size}; failures=${manifestFailures.joinToString(" | ")}"
+            Log.w(DIAG_TAG, "probeEmbed $embedUrl -> no-stream ($note)")
             return EmbedProbeResult(
                 ok = false,
                 kind = "no-stream",
                 error = "No playable iframe or HLS/DASH stream detected.",
-                elapsedMs = System.currentTimeMillis() - started
+                elapsedMs = System.currentTimeMillis() - started,
+                debugNote = note
             )
         } catch (e: Exception) {
             return EmbedProbeResult(ok = false, kind = "probe-error", error = e.message ?: "Probe failed", elapsedMs = System.currentTimeMillis() - started)

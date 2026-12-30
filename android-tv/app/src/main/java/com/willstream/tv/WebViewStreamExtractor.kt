@@ -748,19 +748,19 @@ object WebViewStreamExtractor {
                   var bodyText = ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 220);
                   var htmlSnippet = '';
                   if (s.vids === 0 && netMans.length === 0) {
-                    var bodyPart = document.body ? document.body.outerHTML.replace(/\s+/g, ' ').slice(0, 700) : '';
+                    var bodyPart = document.body ? document.body.outerHTML.replace(/\s+/g, ' ').slice(0, 500) : '';
                     var scripts = Array.prototype.slice.call(document.scripts || []);
                     var scriptParts = [];
                     for (var si = 0; si < scripts.length; si++) {
                       var sc = scripts[si];
                       var txt = sc.textContent || '';
                       if (sc.src) {
-                        scriptParts.push('SRC:' + sc.src);
-                      } else if (txt && (txt.indexOf('sandbox') !== -1 || txt.indexOf('embed') !== -1 || txt.indexOf('m3u8') !== -1 || si > 0 || txt.length < 3000)) {
-                        scriptParts.push('S[' + si + ']:' + txt.replace(/\s+/g, ' ').slice(0, 1400));
+                        scriptParts.push('SRC[' + si + ']:' + sc.src);
+                      } else if (si > 0 || txt.indexOf('sandbox') !== -1) {
+                        scriptParts.push('S[' + si + ']:' + txt.replace(/\s+/g, ' ').slice(0, 1500));
                       }
                     }
-                    htmlSnippet = ('BODY:' + bodyPart + ' || SCRIPTS:' + scriptParts.join(' | ')).slice(0, 2400);
+                    htmlSnippet = ('BODY:' + bodyPart + ' || SCRIPTS:' + scriptParts.join(' | ')).slice(0, 3000);
                   }
                   var rejections = (window.__wsRejections || []).slice(0, 4);
                   return JSON.stringify({

@@ -1,6 +1,6 @@
 {
   "name": "willstream",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Standalone cross-platform iframe stream viewer with custom Referer/Origin headers, ad/popup blocking, always-on-top, and borderless mode.",
   "main": "src/main/main.js",
   "scripts": {

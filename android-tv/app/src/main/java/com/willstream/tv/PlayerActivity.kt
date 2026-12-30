@@ -531,11 +531,21 @@ class PlayerActivity : AppCompatActivity() {
                       var frms = document.querySelectorAll('iframe');
                       var frmList = [];
                       for (var fi = 0; fi < frms.length; fi++) frmList.push(frms[fi].outerHTML.slice(0, 180));
+                      var scList = [];
+                      var scAll = document.scripts || [];
+                      for (var si = 0; si < scAll.length; si++) {
+                        var sc = scAll[si];
+                        if (sc.src) {
+                          scList.push('SRC[' + si + ']:' + sc.src);
+                        } else if (si > 0 || (sc.textContent || '').indexOf('sandbox') !== -1) {
+                          scList.push('INL[' + si + '](' + (sc.textContent || '').length + '):' + (sc.textContent || '').slice(0, 2000));
+                        }
+                      }
                       return JSON.stringify({
                         vids: vids.length,
                         iframes: frms.length,
                         frmList: frmList,
-                        html: (vids.length === 0 ? (document.documentElement ? document.documentElement.outerHTML.slice(0, 3200) : '') : ''),
+                        scripts: scList,
                         text: ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 260)
                       });
                     })();

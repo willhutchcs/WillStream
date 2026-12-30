@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.TextureView
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -412,19 +413,48 @@ class PlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.setSupportMultipleWindows(true)
-            if (cand.userAgent.isNotBlank()) {
-                settings.userAgentString = cand.userAgent
-            }
+            settings.userAgentString = cand.userAgent.ifBlank { WebViewStreamExtractor.DESKTOP_UA }
             isFocusable = false
             isFocusableInTouchMode = false
         }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
         }
+        val antiSandboxShim = """
+            (function() {
+              try {
+                var noop = function() {};
+                var fakeWin = {
+                  closed: false, close: noop, focus: noop, blur: noop, postMessage: noop,
+                  location: { href: 'about:blank', replace: noop, assign: noop },
+                  document: { write: noop, writeln: noop, open: noop, close: noop }
+                };
+                Object.defineProperty(window, 'open', {
+                  configurable: true,
+                  writable: true,
+                  value: function() { return fakeWin; }
+                });
+              } catch(e) {}
+              try {
+                var frms = document.querySelectorAll('iframe[sandbox]');
+                for (var f = 0; f < frms.length; f++) {
+                  frms[f].removeAttribute('sandbox');
+                  if (frms[f].src) { frms[f].src = frms[f].src; }
+                }
+              } catch(e) {}
+            })();
+        """.trimIndent()
         wv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                view?.evaluateJavascript(antiSandboxShim, null)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString().orEmpty()
                 if (request?.isForMainFrame == true) {
@@ -442,14 +472,13 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                val js = """
+                val js = antiSandboxShim + "\n" + """
                     (function() {
-                      try { window.open = function() { return null; }; } catch(e) {}
                       var vids = document.querySelectorAll('video');
                       for (var i = 0; i < vids.length; i++) {
                         try { vids[i].play().catch(function(){}); } catch(e) {}
                       }
-                      var btns = document.querySelectorAll('button,.vjs-big-play-button,.plyr__control,.play-btn');
+                      var btns = document.querySelectorAll('button,.vjs-big-play-button,.plyr__control,.jw-display-icon-container,.play-wrapper,.play-btn');
                       if (vids.length === 0 || (vids[0] && vids[0].paused)) {
                         for (var j = 0; j < btns.length && j < 4; j++) {
                           try { btns[j].click(); } catch(e) {}

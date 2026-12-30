@@ -51,7 +51,7 @@ object WebViewStreamExtractor {
 
     private const val DIAG_TAG = "WillStreamDiag"
 
-    private const val DESKTOP_UA =
+    const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
     // Limit concurrent headless WebViews so Fire TV Sticks do not run out of RAM.
@@ -473,11 +473,14 @@ object WebViewStreamExtractor {
                 val wv = WebView(context.applicationContext).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.userAgentString = DESKTOP_UA
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     settings.setSupportMultipleWindows(true)
                 }
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
                 wv.webChromeClient = object : WebChromeClient() {
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
                 }
@@ -542,7 +545,22 @@ object WebViewStreamExtractor {
 
             val autoPlayAndInspectJs = """
                 (function() {
-                  try { window.open = function() { return null; }; } catch(e) {}
+                  try {
+                    var noop = function() {};
+                    var fakeWin = {
+                      closed: false, close: noop, focus: noop, blur: noop, postMessage: noop,
+                      location: { href: 'about:blank', replace: noop, assign: noop },
+                      document: { write: noop, writeln: noop, open: noop, close: noop }
+                    };
+                    Object.defineProperty(window, 'open', { configurable: true, writable: true, value: function() { return fakeWin; } });
+                  } catch(e) {}
+                  try {
+                    var sfrms = document.querySelectorAll('iframe[sandbox]');
+                    for (var sf = 0; sf < sfrms.length; sf++) {
+                      sfrms[sf].removeAttribute('sandbox');
+                      if (sfrms[sf].src) { sfrms[sf].src = sfrms[sf].src; }
+                    }
+                  } catch(e) {}
                   if (!window.__wsNetHooked) {
                     window.__wsNetHooked = true;
                     window.__wsNetManifests = [];

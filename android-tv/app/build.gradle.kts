@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.willstream.tv"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 35
         versionCode = 13
         versionName = "1.4.0"

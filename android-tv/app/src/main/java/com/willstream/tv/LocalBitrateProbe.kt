@@ -62,10 +62,11 @@ object LocalBitrateProbe {
     private val BARE_HOST = Regex("""^(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)$""", RegexOption.IGNORE_CASE)
 
     fun resolveUrl(raw: String, baseUrl: String): String {
+        val cleaned = LocalSiteScraper.unescapeJsonUrl(raw)
         return try {
-            URL(URL(baseUrl), raw).toString()
+            URL(URL(baseUrl), cleaned).toString()
         } catch (_: Exception) {
-            raw
+            cleaned
         }
     }
 
@@ -189,7 +190,8 @@ object LocalBitrateProbe {
         referer: String = "",
         origin: String = "",
         userAgent: String = "",
-        timeoutMs: Long = 5000L
+        timeoutMs: Long = 5000L,
+        cookie: String = ""
     ): ManifestProbeResult {
         val started = System.currentTimeMillis()
         val client = baseClient.newBuilder()
@@ -201,6 +203,7 @@ object LocalBitrateProbe {
             if (userAgent.isNotBlank()) b.header("User-Agent", userAgent)
             if (ref.isNotBlank()) b.header("Referer", ref)
             if (orig.isNotBlank()) b.header("Origin", orig)
+            if (cookie.isNotBlank()) b.header("Cookie", cookie)
             for ((k, v) in extraHeaders) b.header(k, v)
             return when (method) {
                 "HEAD" -> b.head().build()

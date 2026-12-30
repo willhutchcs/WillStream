@@ -3,11 +3,15 @@ package com.willstream.tv
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -292,15 +296,17 @@ object WebViewStreamExtractor {
         cancelled: AtomicBoolean,
         onDebug: ((JSONObject) -> Unit)? = null
     ): List<ExtractedIframe> {
-        val dbg = JSONObject().put("pageUrl", pageUrl)
+        val cleanPageUrl = LocalSiteScraper.unescapeJsonUrl(pageUrl)
+        val cleanReferer = LocalSiteScraper.unescapeJsonUrl(referer)
+        val dbg = JSONObject().put("pageUrl", cleanPageUrl)
         if (!acquireSlot(cancelled)) {
             onDebug?.invoke(dbg.put("error", "cancelled-before-slot"))
             return emptyList()
         }
         val wvRef = AtomicReference<WebView?>(null)
-        val initialHost = try { URI(pageUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val initialHost = try { URI(cleanPageUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         val blockedNavs = CopyOnWriteArrayList<String>()
-        var lastUrl = pageUrl
+        var lastUrl = cleanPageUrl
         var lastHtmlLen = 0
         var lastDomFramesCount = 0
         var lastPreview = ""
@@ -337,8 +343,8 @@ object WebViewStreamExtractor {
                         return if (LocalAdBlocker.isBlocked(url)) emptyBlockedResponse() else null
                     }
                 }
-                val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
-                wv.loadUrl(pageUrl, headers)
+                val headers = if (cleanReferer.isNotBlank()) mapOf("Referer" to cleanReferer) else emptyMap()
+                wv.loadUrl(cleanPageUrl, headers)
                 wvRef.set(wv)
                 readyLatch.countDown()
             }
@@ -445,17 +451,21 @@ object WebViewStreamExtractor {
         referer: String,
         cancelled: AtomicBoolean
     ): EmbedProbeResult {
+        val cleanEmbedUrl = LocalSiteScraper.unescapeJsonUrl(embedUrl)
+        val cleanReferer = LocalSiteScraper.unescapeJsonUrl(referer)
         val started = System.currentTimeMillis()
         if (!acquireSlot(cancelled)) {
             return EmbedProbeResult(ok = false, kind = "cancelled", error = "Cancelled")
         }
 
         val wvRef = AtomicReference<WebView?>(null)
-        val initialHost = try { URI(embedUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val initialHost = try { URI(cleanEmbedUrl).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         val capturedManifests = CopyOnWriteArrayList<String>()
         val manifestHeaders = ConcurrentHashMap<String, Pair<String, String>>()
         val seenManifests = ConcurrentHashMap.newKeySet<String>()
         val manifestFoundLatch = CountDownLatch(1)
+        val probeErrors = CopyOnWriteArrayList<String>()
+        val pageFinishedFlag = AtomicBoolean(false)
 
         try {
             val readyLatch = CountDownLatch(1)
@@ -472,6 +482,29 @@ object WebViewStreamExtractor {
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
                 }
                 wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        pageFinishedFlag.set(true)
+                    }
+
+                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                        if (request?.isForMainFrame == true && probeErrors.size < 8) {
+                            probeErrors.add("net:${error?.errorCode}:${error?.description} (${request.url})")
+                        }
+                    }
+
+                    override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                        if (request?.isForMainFrame == true && probeErrors.size < 8) {
+                            probeErrors.add("http:${errorResponse?.statusCode} (${request.url})")
+                        }
+                    }
+
+                    override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                        if (probeErrors.size < 8) {
+                            probeErrors.add("ssl:${error?.primaryError} (${error?.url})")
+                        }
+                        handler?.cancel()
+                    }
+
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val url = request?.url?.toString().orEmpty()
                         if (request?.isForMainFrame == true) {
@@ -488,8 +521,8 @@ object WebViewStreamExtractor {
                         if (!STATIC_ASSET_REGEX.containsMatchIn(url) && MANIFEST_URL_REGEX.containsMatchIn(url)) {
                             if (seenManifests.add(url)) {
                                 val hdrs = request?.requestHeaders ?: emptyMap()
-                                val ref = hdrs["Referer"] ?: hdrs["referer"] ?: embedUrl
-                                val orig = hdrs["Origin"] ?: hdrs["origin"] ?: originOf(embedUrl)
+                                val ref = hdrs["Referer"] ?: hdrs["referer"] ?: cleanEmbedUrl
+                                val orig = hdrs["Origin"] ?: hdrs["origin"] ?: originOf(cleanEmbedUrl)
                                 manifestHeaders[url] = Pair(ref, orig)
                                 capturedManifests.add(url)
                                 manifestFoundLatch.countDown()
@@ -498,8 +531,8 @@ object WebViewStreamExtractor {
                         return null
                     }
                 }
-                val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
-                wv.loadUrl(embedUrl, headers)
+                val headers = if (cleanReferer.isNotBlank()) mapOf("Referer" to cleanReferer) else emptyMap()
+                wv.loadUrl(cleanEmbedUrl, headers)
                 wvRef.set(wv)
                 readyLatch.countDown()
             }
@@ -510,47 +543,137 @@ object WebViewStreamExtractor {
             val autoPlayAndInspectJs = """
                 (function() {
                   try { window.open = function() { return null; }; } catch(e) {}
-                  var vids = document.querySelectorAll('video');
-                  var iframes = document.querySelectorAll('iframe');
-                  var videoSrc = '';
-                  var vw = 0, vh = 0;
-                  for (var i = 0; i < vids.length; i++) {
-                    var v = vids[i];
-                    try { v.muted = true; if (v.paused) v.play().catch(function(){}); } catch(e) {}
-                    if (!videoSrc) videoSrc = v.currentSrc || v.src || '';
-                    if (v.videoWidth > vw) { vw = v.videoWidth; vh = v.videoHeight; }
-                  }
-                  if (!videoSrc || vids.length === 0 || (vids[0] && vids[0].paused)) {
-                    var btns = document.querySelectorAll('button,[role=button],.vjs-big-play-button,.plyr__control,.play-btn');
-                    for (var j = 0; j < btns.length && j < 6; j++) {
-                      var b = btns[j];
-                      if (b && typeof b.click === 'function') { try { b.click(); } catch(e) {} }
+                  if (!window.__wsNetHooked) {
+                    window.__wsNetHooked = true;
+                    window.__wsNetManifests = [];
+                    var pushMan = function(u) {
+                      if (!u || typeof u !== 'string') return;
+                      if (/^http/i.test(u) && window.__wsNetManifests.indexOf(u) === -1) {
+                        window.__wsNetManifests.push(u);
+                      }
+                    };
+                    if (window.fetch) {
+                      var origFetch = window.fetch;
+                      window.fetch = function(input) {
+                        var reqUrl = (typeof input === 'string') ? input : (input && input.url) || '';
+                        return origFetch.apply(this, arguments).then(function(resp) {
+                          try {
+                            var ct = (resp.headers && resp.headers.get('content-type')) || '';
+                            if (/mpegurl|dash\+xml/i.test(ct) || /\.m3u8|\.mpd/i.test(resp.url || reqUrl)) {
+                              pushMan(resp.url || reqUrl);
+                            }
+                          } catch(e) {}
+                          return resp;
+                        });
+                      };
+                    }
+                    if (window.XMLHttpRequest) {
+                      var origOpen = XMLHttpRequest.prototype.open;
+                      var origSend = XMLHttpRequest.prototype.send;
+                      XMLHttpRequest.prototype.open = function(m, u) {
+                        this.__wsUrl = u;
+                        return origOpen.apply(this, arguments);
+                      };
+                      XMLHttpRequest.prototype.send = function() {
+                        var self = this;
+                        self.addEventListener('load', function() {
+                          try {
+                            var ct = self.getResponseHeader('content-type') || '';
+                            var u = self.responseURL || self.__wsUrl || '';
+                            if (/mpegurl|dash\+xml/i.test(ct) || /\.m3u8|\.mpd/i.test(u) || (typeof self.responseText === 'string' && self.responseText.indexOf('#EXTM3U') !== -1)) {
+                              pushMan(u);
+                            }
+                          } catch(e) {}
+                        });
+                        return origSend.apply(this, arguments);
+                      };
                     }
                   }
-                  return JSON.stringify({ videoSrc: videoSrc, width: vw, height: vh, hasPlayerDom: (vids.length > 0 || iframes.length > 0) });
+                  var scanDoc = function(doc) {
+                    var res = { vids: 0, iframes: 0, videoSrc: '', vw: 0, vh: 0, innerSrc: '' };
+                    if (!doc) return res;
+                    var vids = doc.querySelectorAll('video');
+                    var iframes = doc.querySelectorAll('iframe');
+                    res.vids = vids.length;
+                    res.iframes = iframes.length;
+                    for (var i = 0; i < vids.length; i++) {
+                      var v = vids[i];
+                      try { v.muted = true; if (v.paused) v.play().catch(function(){}); } catch(e) {}
+                      if (!res.videoSrc) res.videoSrc = v.currentSrc || v.src || '';
+                      if (v.videoWidth > res.vw) { res.vw = v.videoWidth; res.vh = v.videoHeight; }
+                    }
+                    if (!res.videoSrc || vids.length === 0 || (vids[0] && vids[0].paused)) {
+                      var sel = '.vjs-big-play-button,.plyr__control--overlaid,.plyr__control,.jw-display-icon-container,.jw-icon-display,.play-wrapper,.fp-playbtn,.play-btn,button,[role=button],[class*="play-btn" i],[class*="play-button" i]';
+                      var btns = doc.querySelectorAll(sel);
+                      for (var j = 0; j < btns.length && j < 8; j++) {
+                        var b = btns[j];
+                        var a = b.closest ? b.closest('a[href]') : null;
+                        if (a && a.target === '_blank') continue;
+                        try { b.click(); } catch(e) {}
+                      }
+                    }
+                    for (var f = 0; f < iframes.length; f++) {
+                      var fr = iframes[f];
+                      if (!res.innerSrc && fr.src && /^http/i.test(fr.src)) res.innerSrc = fr.src;
+                      try {
+                        if (fr.contentDocument) {
+                          var sub = scanDoc(fr.contentDocument);
+                          res.vids += sub.vids;
+                          res.iframes += sub.iframes;
+                          if (!res.videoSrc && sub.videoSrc) res.videoSrc = sub.videoSrc;
+                          if (sub.vw > res.vw) { res.vw = sub.vw; res.vh = sub.vh; }
+                        }
+                      } catch(e) {}
+                    }
+                    return res;
+                  };
+                  var s = scanDoc(document);
+                  var netMans = (window.__wsNetManifests || []).slice(0, 12);
+                  return JSON.stringify({
+                    url: location.href,
+                    title: (document.title || '').slice(0, 80),
+                    videoSrc: s.videoSrc,
+                    width: s.vw,
+                    height: s.vh,
+                    hasPlayerDom: (s.vids > 0 || s.iframes > 0),
+                    vids: s.vids,
+                    iframes: s.iframes,
+                    innerIframe: s.innerSrc,
+                    netManifests: netMans
+                  });
                 })()
             """.trimIndent()
 
             val triedManifests = HashSet<String>()
             val manifestFailures = ArrayList<String>()
             var bestProbe: ManifestProbeResult? = null
-            var bestRef = embedUrl
-            var bestOrig = originOf(embedUrl)
+            var bestRef = cleanEmbedUrl
+            var bestOrig = originOf(cleanEmbedUrl)
             var embedHasPlayerDom = false
             var observedWidth = 0
             var observedHeight = 0
+            var lastTitle = ""
+            var lastVids = 0
+            var lastIframes = 0
 
-            for (attempt in 0 until 10) {
+            for (attempt in 0 until 16) {
                 if (cancelled.get()) {
                     return EmbedProbeResult(ok = false, kind = "cancelled", error = "Cancelled", elapsedMs = System.currentTimeMillis() - started)
                 }
-                manifestFoundLatch.await(450L, TimeUnit.MILLISECONDS)
+                if (attempt == 0) {
+                    manifestFoundLatch.await(700L, TimeUnit.MILLISECONDS)
+                } else {
+                    Thread.sleep(450L)
+                }
                 val wv = wvRef.get()
                 if (wv != null) {
                     val domRaw = evalJsSync(wv, autoPlayAndInspectJs)
                     if (domRaw != null) {
                         try {
                             val obj = JSONObject(domRaw)
+                            lastTitle = obj.optString("title", "")
+                            lastVids = obj.optInt("vids", 0)
+                            lastIframes = obj.optInt("iframes", 0)
                             if (obj.optBoolean("hasPlayerDom", false)) embedHasPlayerDom = true
                             val w = obj.optInt("width", 0)
                             val h = obj.optInt("height", 0)
@@ -559,8 +682,18 @@ object WebViewStreamExtractor {
                             if (videoSrc.startsWith("http", true) && !videoSrc.startsWith("blob:", true) &&
                                 MANIFEST_URL_REGEX.containsMatchIn(videoSrc) && seenManifests.add(videoSrc)
                             ) {
-                                manifestHeaders[videoSrc] = Pair(embedUrl, originOf(embedUrl))
+                                manifestHeaders[videoSrc] = Pair(cleanEmbedUrl, originOf(cleanEmbedUrl))
                                 capturedManifests.add(videoSrc)
+                            }
+                            val netArr = obj.optJSONArray("netManifests")
+                            if (netArr != null) {
+                                for (k in 0 until netArr.length()) {
+                                    val mUrl = netArr.optString(k, "")
+                                    if (mUrl.startsWith("http", true) && seenManifests.add(mUrl)) {
+                                        manifestHeaders[mUrl] = Pair(cleanEmbedUrl, originOf(cleanEmbedUrl))
+                                        capturedManifests.add(mUrl)
+                                    }
+                                }
                             }
                         } catch (_: Exception) {
                         }
@@ -570,14 +703,16 @@ object WebViewStreamExtractor {
                 for (mUrl in capturedManifests) {
                     if (!triedManifests.add(mUrl)) continue
                     if (cancelled.get()) break
-                    val pair = manifestHeaders[mUrl] ?: Pair(embedUrl, originOf(embedUrl))
+                    val pair = manifestHeaders[mUrl] ?: Pair(cleanEmbedUrl, originOf(cleanEmbedUrl))
+                    val cookie = try { CookieManager.getInstance().getCookie(mUrl).orEmpty() } catch (_: Exception) { "" }
                     val measured = LocalBitrateProbe.measureManifestBitrate(
                         baseClient = http,
                         manifestUrl = mUrl,
                         referer = pair.first,
                         origin = pair.second,
                         userAgent = DESKTOP_UA,
-                        timeoutMs = 3500L
+                        timeoutMs = 3500L,
+                        cookie = cookie
                     )
                     if (measured.ok && (bestProbe == null || measured.bitrateBps > bestProbe.bitrateBps)) {
                         bestProbe = measured
@@ -589,6 +724,8 @@ object WebViewStreamExtractor {
                 }
 
                 if (bestProbe != null && bestProbe.bitrateBps > 0L) {
+                    val note = "attempt=$attempt manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes"
+                    Log.i(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> ${bestProbe.kind} (${bestProbe.bitrateBps} bps) $note")
                     return EmbedProbeResult(
                         ok = true,
                         bitrateBps = bestProbe.bitrateBps,
@@ -596,11 +733,12 @@ object WebViewStreamExtractor {
                         height = if (bestProbe.height > 0) bestProbe.height else observedHeight,
                         kind = bestProbe.kind,
                         manifestUrl = bestProbe.manifestUrl,
-                        embedUrl = embedUrl,
+                        embedUrl = cleanEmbedUrl,
                         referer = bestRef,
                         origin = bestOrig,
                         userAgent = DESKTOP_UA,
-                        elapsedMs = System.currentTimeMillis() - started
+                        elapsedMs = System.currentTimeMillis() - started,
+                        debugNote = note
                     )
                 }
             }
@@ -613,17 +751,18 @@ object WebViewStreamExtractor {
                     height = if (bestProbe.height > 0) bestProbe.height else observedHeight,
                     kind = bestProbe.kind,
                     manifestUrl = bestProbe.manifestUrl,
-                    embedUrl = embedUrl,
+                    embedUrl = cleanEmbedUrl,
                     referer = bestRef,
                     origin = bestOrig,
                     userAgent = DESKTOP_UA,
-                    elapsedMs = System.currentTimeMillis() - started
+                    elapsedMs = System.currentTimeMillis() - started,
+                    debugNote = "manifestsSeen=${capturedManifests.size} zero-bitrate"
                 )
             }
 
-            if (embedHasPlayerDom) {
-                val note = "manifestsSeen=${capturedManifests.size} failures=${manifestFailures.size}"
-                Log.i(DIAG_TAG, "probeEmbed $embedUrl -> embed-iframe ($note)")
+            if (embedHasPlayerDom || capturedManifests.isNotEmpty()) {
+                val note = "manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes failures=${manifestFailures.joinToString(" | ")} errs=${probeErrors.joinToString(" | ")}"
+                Log.i(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> embed-iframe ($note)")
                 return EmbedProbeResult(
                     ok = true,
                     bitrateBps = 0L,
@@ -631,17 +770,17 @@ object WebViewStreamExtractor {
                     height = observedHeight,
                     kind = "embed-iframe",
                     manifestUrl = "",
-                    embedUrl = embedUrl,
-                    referer = referer.ifBlank { embedUrl },
-                    origin = originOf(referer.ifBlank { embedUrl }),
+                    embedUrl = cleanEmbedUrl,
+                    referer = cleanReferer.ifBlank { cleanEmbedUrl },
+                    origin = originOf(cleanReferer.ifBlank { cleanEmbedUrl }),
                     userAgent = DESKTOP_UA,
                     elapsedMs = System.currentTimeMillis() - started,
                     debugNote = note
                 )
             }
 
-            val note = "manifestsSeen=${capturedManifests.size}; failures=${manifestFailures.joinToString(" | ")}"
-            Log.w(DIAG_TAG, "probeEmbed $embedUrl -> no-stream ($note)")
+            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
+            Log.w(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> no-stream ($note)")
             return EmbedProbeResult(
                 ok = false,
                 kind = "no-stream",

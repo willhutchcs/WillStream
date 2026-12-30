@@ -58,6 +58,8 @@ object LocalIframeExtractor {
     private val POSITIVE_META = Regex("""(embed|player|stream|video|frame|live)""", RegexOption.IGNORE_CASE)
     private val NEGATIVE_TEXT = Regex("""(chat|comment|discord|twitter|facebook|widget|banner|donate)""", RegexOption.IGNORE_CASE)
     private val NOISE_TEXT = Regex("""(?:^|[./-])chat(?:[./-]|$)|(?:^|/)ads?\.html(?:[?#\s]|$)|(?:^|[./-])widget(?:[./-]|$)""", RegexOption.IGNORE_CASE)
+    private val SCRIPT_EMBED_URL = Regex("""["']((?:https?:\\?/\\?/|//)[^"'\s<>\\]*(?:\\/|/)(?:embed|player|live|stream|cast|watch|channel)[^"'\s<>]*)["']""", RegexOption.IGNORE_CASE)
+    private val STATIC_ASSET_URL = Regex("""\.(?:js|css|png|jpe?g|gif|webp|svg|woff2?|ttf|ico)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
 
     fun detectAntiBotGate(html: String): String? {
         if (html.isEmpty()) return null
@@ -68,7 +70,7 @@ object LocalIframeExtractor {
     }
 
     fun resolveIframeUrl(rawSrc: String, baseUrl: String): String? {
-        val cleaned = LocalSiteScraper.decodeHtmlEntities(rawSrc).trim()
+        val cleaned = LocalSiteScraper.unescapeJsonUrl(rawSrc)
         if (cleaned.isEmpty() || cleaned == "about:blank" ||
             cleaned.startsWith("javascript:", true) || cleaned.startsWith("data:", true)
         ) return null
@@ -188,6 +190,17 @@ object LocalIframeExtractor {
                     }
                 }
             } catch (_: Exception) {
+            }
+        }
+
+        if (rawItems.isEmpty()) {
+            val seenScriptUrls = HashSet<String>()
+            for (m in SCRIPT_EMBED_URL.findAll(html)) {
+                val u = LocalSiteScraper.unescapeJsonUrl(m.groupValues[1])
+                if (STATIC_ASSET_URL.containsMatchIn(u)) continue
+                if (!seenScriptUrls.add(u)) continue
+                rawItems.add(RawIframeDesc(u, "script-embed"))
+                if (seenScriptUrls.size >= 15) break
             }
         }
 

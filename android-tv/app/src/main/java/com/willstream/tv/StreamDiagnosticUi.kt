@@ -129,7 +129,7 @@ private fun formatDiagnosticsForTv(report: String): String {
 
         sb.appendLine()
         sb.appendLine("=== FULL JSON ===")
-        sb.append(report)
+        sb.append(report.replace("\\/", "/"))
         sb.toString()
     } catch (_: Exception) {
         report

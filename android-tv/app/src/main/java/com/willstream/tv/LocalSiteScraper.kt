@@ -132,13 +132,23 @@ object LocalSiteScraper {
         return Pair(matched, score)
     }
 
+    fun unescapeJsonUrl(raw: String): String =
+        decodeHtmlEntities(raw)
+            .trim()
+            .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u002f", "/")
+            .replace("\\u0026", "&")
+            .replace("\\u003d", "=")
+            .replace("\\u003D", "=")
+
     fun compactPreview(html: String, maxLen: Int = 450): String {
         if (html.isBlank()) return ""
         return html.replace(WS_COLLAPSE_REGEX, " ").trim().take(maxLen)
     }
 
     private fun resolveSafeCandidateHrefWithReason(rawHref: String, baseUrl: String): Pair<String?, String> {
-        val cleaned = decodeHtmlEntities(rawHref).trim()
+        val cleaned = unescapeJsonUrl(rawHref)
         if (cleaned.isEmpty() || cleaned.startsWith("#") ||
             cleaned.startsWith("javascript:", true) || cleaned.startsWith("mailto:", true) ||
             cleaned.startsWith("tel:", true) || cleaned.startsWith("data:", true)
@@ -346,7 +356,7 @@ object LocalSiteScraper {
                         val path = src.optString("uri_name", "")
                         if (!Regex("^[a-z0-9/_-]+$", RegexOption.IGNORE_CASE).matches(path)) continue
                         val url = URL(URL(siteUrl), "/live/$path").toString()
-                        val embed = src.optString("iframe", "")
+                        val embed = unescapeJsonUrl(src.optString("iframe", ""))
                         if (!embed.startsWith("http://", true) && !embed.startsWith("https://", true)) continue
                         val title = stream.optString("name", path)
                         val (matched, score) = scoreKeywordMatch(title, url, keywords)

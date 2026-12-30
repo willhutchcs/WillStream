@@ -756,8 +756,14 @@ object WebViewStreamExtractor {
                       var txt = sc.textContent || '';
                       if (sc.src) {
                         scriptParts.push('SRC[' + si + ']:' + sc.src);
-                      } else if (si > 0 || txt.indexOf('sandbox') !== -1) {
-                        scriptParts.push('S[' + si + ']:' + txt.replace(/\s+/g, ' ').slice(0, 1500));
+                      } else {
+                        var sp = txt.indexOf('Remove sandbox');
+                        if (sp === -1) sp = txt.indexOf('sandbox');
+                        if (sp !== -1) {
+                          scriptParts.push('SBX[' + si + ']@' + sp + ':' + txt.slice(Math.max(0, sp - 1400), sp + 600).replace(/\s+/g, ' '));
+                        } else if (si > 0) {
+                          scriptParts.push('S[' + si + ']:' + txt.replace(/\s+/g, ' ').slice(0, 800));
+                        }
                       }
                     }
                     htmlSnippet = ('BODY:' + bodyPart + ' || SCRIPTS:' + scriptParts.join(' | ')).slice(0, 3000);

@@ -535,10 +535,17 @@ class PlayerActivity : AppCompatActivity() {
                       var scAll = document.scripts || [];
                       for (var si = 0; si < scAll.length; si++) {
                         var sc = scAll[si];
+                        var txt = sc.textContent || '';
                         if (sc.src) {
                           scList.push('SRC[' + si + ']:' + sc.src);
-                        } else if (si > 0 || (sc.textContent || '').indexOf('sandbox') !== -1) {
-                          scList.push('INL[' + si + '](' + (sc.textContent || '').length + '):' + (sc.textContent || '').slice(0, 2000));
+                        } else {
+                          var p = txt.indexOf('Remove sandbox');
+                          if (p === -1) p = txt.indexOf('sandbox');
+                          if (p !== -1) {
+                            scList.push('SANDBOX_CTX[' + si + ']@' + p + ':' + txt.slice(Math.max(0, p - 1400), p + 600));
+                          } else if (si > 0) {
+                            scList.push('INL[' + si + '](' + txt.length + '):' + txt.slice(0, 800));
+                          }
                         }
                       }
                       return JSON.stringify({

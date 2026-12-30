@@ -15,6 +15,7 @@ import android.view.TextureView
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -426,6 +427,15 @@ class PlayerActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val res = request?.resources ?: return
+                val allow = res.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }.toTypedArray()
+                if (allow.isNotEmpty()) {
+                    request.grant(allow)
+                } else {
+                    request.deny()
+                }
+            }
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 if (consoleMessage != null) {
                     Log.i("WillStreamDiag", "player.console [${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
@@ -516,9 +526,14 @@ class PlayerActivity : AppCompatActivity() {
                           try { btns[j].click(); } catch(e) {}
                         }
                       }
+                      var frms = document.querySelectorAll('iframe');
+                      var frmList = [];
+                      for (var fi = 0; fi < frms.length; fi++) frmList.push(frms[fi].outerHTML.slice(0, 180));
                       return JSON.stringify({
                         vids: vids.length,
-                        iframes: document.querySelectorAll('iframe').length,
+                        iframes: frms.length,
+                        frmList: frmList,
+                        html: (vids.length === 0 ? (document.documentElement ? document.documentElement.outerHTML.slice(0, 3200) : '') : ''),
                         text: ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 260)
                       });
                     })();

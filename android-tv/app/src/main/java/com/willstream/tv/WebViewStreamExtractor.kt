@@ -10,6 +10,7 @@ import android.os.Message
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -527,6 +528,11 @@ object WebViewStreamExtractor {
                 }
                 wv.webChromeClient = object : WebChromeClient() {
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        val res = request?.resources ?: return
+                        val allow = res.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }.toTypedArray()
+                        if (allow.isNotEmpty()) request.grant(allow) else request.deny()
+                    }
                     override fun onConsoleMessage(cm: ConsoleMessage?): Boolean {
                         if (cm != null && consoleLogs.size < 8) {
                             consoleLogs.add("${cm.messageLevel()}:${cm.message().take(120)}")

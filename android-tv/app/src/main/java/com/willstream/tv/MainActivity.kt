@@ -636,6 +636,7 @@ class MainActivity : AppCompatActivity() {
                 val candidates = resolution.candidates
                 if (resolution.diagnosticsJson.isNotBlank()) {
                     prefs.lastStreamDiagnostic = resolution.diagnosticsJson
+                    saveDiagnosticReportToFiles(this, resolution.diagnosticsJson, includeTimestampedDownload = false)
                     if (candidates.isEmpty()) {
                         Log.e("WillStreamDiag", resolution.diagnosticsJson)
                     } else {

@@ -3,11 +3,15 @@ package com.willstream.tv
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -22,6 +26,69 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+fun saveDiagnosticReportToFiles(context: Context, rawReport: String, includeTimestampedDownload: Boolean = true): String {
+    val content = rawReport.ifBlank { "No stream diagnostic report has been saved yet." }.replace("\\/", "/")
+    val savedPaths = ArrayList<String>()
+
+    // 1. Always keep a predictable latest file inside app external files (no permission needed on any Android/Fire OS)
+    try {
+        val extDir = context.getExternalFilesDir(null)
+        if (extDir != null) {
+            extDir.mkdirs()
+            val latestFile = File(extDir, "last-stream-diagnostic.json")
+            latestFile.writeText(content, Charsets.UTF_8)
+            savedPaths.add(latestFile.absolutePath)
+        }
+    } catch (_: Exception) {
+    }
+
+    // 2. Also export a timestamped copy into public Downloads so Material Files / USB / PC users can grab it easily
+    if (includeTimestampedDownload) {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val fileName = "willstream-diagnostic-$stamp.json"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { os ->
+                        os.write(content.toByteArray(Charsets.UTF_8))
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    savedPaths.add("Download/$fileName")
+                }
+            } catch (_: Exception) {
+            }
+        } else {
+            try {
+                @Suppress("DEPRECATION")
+                val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (dlDir != null) {
+                    dlDir.mkdirs()
+                    val out = File(dlDir, fileName)
+                    out.writeText(content, Charsets.UTF_8)
+                    savedPaths.add(out.absolutePath)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    return savedPaths.joinToString(" & ").ifBlank { "Could not write diagnostic file" }
+}
 
 private fun formatDiagnosticsForTv(report: String): String {
     if (report.isBlank()) return "No stream diagnostic report has been saved yet."
@@ -209,6 +276,7 @@ fun AppCompatActivity.showStreamDiagnostics(report: String) {
 
     val btnPageDown = makeActionBtn("Page Down")
     val btnPageUp = makeActionBtn("Page Up")
+    val btnSaveFile = makeActionBtn("Save File")
     val btnCopy = makeActionBtn("Copy JSON", primary = true)
     val btnClose = makeActionBtn("Close")
 
@@ -218,6 +286,7 @@ fun AppCompatActivity.showStreamDiagnostics(report: String) {
         setPadding(0, dp(12), 0, dp(12))
         addView(btnPageDown)
         addView(btnPageUp)
+        addView(btnSaveFile)
         addView(btnCopy)
         addView(btnClose)
     }
@@ -251,6 +320,10 @@ fun AppCompatActivity.showStreamDiagnostics(report: String) {
 
     btnPageDown.setOnClickListener { scrollStep(1) }
     btnPageUp.setOnClickListener { scrollStep(-1) }
+    btnSaveFile.setOnClickListener {
+        val where = saveDiagnosticReportToFiles(this, safeReport, includeTimestampedDownload = true)
+        Toast.makeText(this, "Saved diagnostic: $where", Toast.LENGTH_LONG).show()
+    }
     btnCopy.setOnClickListener {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("WillStream diagnostics", safeReport))
@@ -258,7 +331,7 @@ fun AppCompatActivity.showStreamDiagnostics(report: String) {
     }
     btnClose.setOnClickListener { dialog.dismiss() }
 
-    val buttons = listOf(btnPageDown, btnPageUp, btnCopy, btnClose)
+    val buttons = listOf(btnPageDown, btnPageUp, btnSaveFile, btnCopy, btnClose)
     for (i in buttons.indices) {
         val b = buttons[i]
         b.nextFocusLeftId = buttons[(i - 1 + buttons.size) % buttons.size].id

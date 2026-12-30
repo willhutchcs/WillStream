@@ -99,7 +99,11 @@ test('Android TV tvOS redesign and remote navigation wiring', () => {
   assert.match(settingsLayout, /android:id="@\+id\/inputCustomSources"/);
   assert.match(mainActivity, /LocalScoreboardClient/);
   assert.match(mainActivity, /LocalStreamResolver/);
-  assert.match(read('java/com/willstream/tv/PlayerActivity.kt'), /LocalWillblockDetector/);
+  const playerActivity = read('java/com/willstream/tv/PlayerActivity.kt');
+  assert.match(playerActivity, /LocalWillblockDetector/);
+  assert.match(playerActivity, /KEYCODE_MEDIA_FAST_FORWARD/);
+  assert.match(playerActivity, /KEYCODE_MEDIA_REWIND/);
+  assert.match(read('java/com/willstream/tv/StreamDiagnosticUi.kt'), /KEYCODE_MEDIA_FAST_FORWARD/);
   assert.ok(fs.existsSync(path.join(tvRoot, 'java/com/willstream/tv/WebViewStreamExtractor.kt')));
   assert.ok(fs.existsSync(path.join(tvRoot, 'assets/willblock/nba_vs_ad.int8.onnx')));
 });

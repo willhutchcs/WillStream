@@ -281,6 +281,15 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/playerRemoteHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Fire TV Remote:  >> Next Source  •  << Prev Source  •  Play/Pause  •  OK / Menu Controls  •  D-Pad Switch Tile (Multi)  •  Back Close"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Toast feedback -->

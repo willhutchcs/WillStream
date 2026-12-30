@@ -355,11 +355,11 @@ fun AppCompatActivity.showStreamDiagnostics(report: String) {
                     scrollView.smoothScrollBy(0, dp(120))
                     true
                 }
-                KeyEvent.KEYCODE_PAGE_UP -> {
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_REWIND -> {
                     scrollStep(-1)
                     true
                 }
-                KeyEvent.KEYCODE_PAGE_DOWN -> {
+                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                     scrollStep(1)
                     true
                 }

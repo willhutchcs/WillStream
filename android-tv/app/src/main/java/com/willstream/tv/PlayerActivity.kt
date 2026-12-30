@@ -259,10 +259,19 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val controlsVisible = controlsBar.visibility == View.VISIBLE
+        val fallbackVisible = fallbackPrompt.visibility == View.VISIBLE
+        if (controlsVisible && keyCode != KeyEvent.KEYCODE_BACK && keyCode != KeyEvent.KEYCODE_MENU) {
+            resetControlsAutoHide()
+        }
         when (keyCode) {
             KeyEvent.KEYCODE_BACK -> {
                 if (controlsVisible) {
                     controlsBar.visibility = View.GONE
+                    ui.removeCallbacks(hideControlsRunnable)
+                    return true
+                }
+                if (fallbackVisible) {
+                    fallbackPrompt.visibility = View.GONE
                     return true
                 }
                 val s = focusedSlot()
@@ -279,16 +288,42 @@ class PlayerActivity : AppCompatActivity() {
                 return true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (!controlsVisible) {
+                if (!controlsVisible && !fallbackVisible) {
                     toggleControls()
                     return true
                 }
             }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                val p = focusedSlot()?.player ?: return true
-                if (p.isPlaying) p.pause() else p.play()
-                showToast(if (p.isPlaying) "Playing" else "Paused")
+                toggleFocusedPlayPause()
                 return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                switchToNextCandidate(focusedSlot())
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                switchToPreviousCandidate(focusedSlot())
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (!controlsVisible && !fallbackVisible) {
+                    if (slots.size > 1) {
+                        stepFocus(1)
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        toggleControls()
+                    }
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> {
+                if (!controlsVisible && !fallbackVisible) {
+                    if (slots.size > 1) {
+                        stepFocus(-1)
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        toggleControls()
+                    }
+                    return true
+                }
             }
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                 if (slots.size > 1) {
@@ -314,6 +349,40 @@ class PlayerActivity : AppCompatActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun toggleFocusedPlayPause() {
+        val s = focusedSlot() ?: return
+        val wv = s.webView
+        if (wv != null) {
+            wv.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(!v)return 'none';if(v.paused){v.play();return 'playing';}v.pause();return 'paused';})()"
+            ) { res ->
+                when (res?.trim('"')) {
+                    "playing" -> showToast("Playing")
+                    "paused" -> showToast("Paused")
+                    else -> {
+                        isMuted = !isMuted
+                        syncAudio()
+                        showToast(if (isMuted) "Audio Muted" else "Audio Unmuted")
+                    }
+                }
+            }
+            return
+        }
+        val p = s.player
+        if (p.isPlaying) {
+            p.pause()
+            showToast("Paused")
+        } else {
+            p.play()
+            showToast("Playing")
+        }
+    }
+
+    private fun resetControlsAutoHide() {
+        ui.removeCallbacks(hideControlsRunnable)
+        ui.postDelayed(hideControlsRunnable, 8000L)
+    }
+
     private fun focusedSlot(): SlotRuntime? = slots.getOrNull(focusedIndex)
 
     private fun stepFocus(delta: Int) {
@@ -334,8 +403,7 @@ class PlayerActivity : AppCompatActivity() {
             updateControlsText()
             controlsBar.visibility = View.VISIBLE
             findViewById<Button>(R.id.btnNextSource).requestFocus()
-            ui.removeCallbacks(hideControlsRunnable)
-            ui.postDelayed(hideControlsRunnable, 8000L)
+            resetControlsAutoHide()
         }
     }
 
@@ -580,15 +648,20 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun switchToNextCandidate(slot: SlotRuntime?) {
+    private fun switchToNextCandidate(slot: SlotRuntime?) = switchCandidate(slot, 1)
+
+    private fun switchToPreviousCandidate(slot: SlotRuntime?) = switchCandidate(slot, -1)
+
+    private fun switchCandidate(slot: SlotRuntime?, delta: Int) {
         if (slot == null || slot.payload.candidates.size <= 1) {
             showToast("No backup sources available")
             return
         }
-        val next = (slot.candidateIndex + 1) % slot.payload.candidates.size
+        val count = slot.payload.candidates.size
+        val next = (slot.candidateIndex + delta + count) % count
         loadCandidate(slot, next)
         val cand = slot.payload.candidates[next]
-        showToast("Switched to ${cand.title} (${cand.qualityLabel().ifBlank { "auto" }})")
+        showToast("Switched (${next + 1}/$count) to ${cand.title} (${cand.qualityLabel().ifBlank { "auto" }})")
     }
 
     private fun applyLayout() {

@@ -168,7 +168,8 @@ data class StreamCandidate(
     val origin: String,
     val sourceUrl: String = "",
     val listingSourceUrl: String = "",
-    val stability: Int = -1
+    val stability: Int = -1,
+    val userAgent: String = ""
 ) : Serializable {
     fun qualityLabel(): String {
         val res = if (width > 0 && height > 0) "${width}x${height}" else ""

@@ -1,3 +1,5 @@
--keep class com.willstream.tv.ModelsKt { *; }
+-keep class com.willstream.tv.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
 -dontwarn okhttp3.**
 -dontwarn okio.**

@@ -6,6 +6,22 @@ class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("willstream_tv_prefs", Context.MODE_PRIVATE)
     private val securePrefs = SecurePrefs(context)
 
+    var standaloneMode: Boolean
+        get() = sp.getBoolean(KEY_STANDALONE_MODE, true)
+        set(value) = sp.edit().putBoolean(KEY_STANDALONE_MODE, value).apply()
+
+    var autoCatalogEnabled: Boolean
+        get() = sp.getBoolean(KEY_AUTO_CATALOG, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_CATALOG, value).apply()
+
+    var customSourcesText: String
+        get() = sp.getString(KEY_CUSTOM_SOURCES, LocalSourceStore.DEFAULT_SOURCES_TEXT)!!
+        set(value) = sp.edit().putString(KEY_CUSTOM_SOURCES, value).apply()
+
+    var loadingSpinnersEnabled: Boolean
+        get() = sp.getBoolean(KEY_LOADING_SPINNERS, true)
+        set(value) = sp.edit().putBoolean(KEY_LOADING_SPINNERS, value).apply()
+
     var serverUrl: String
         get() = sp.getString(KEY_SERVER_URL, "http://192.168.0.98:17846")!!.trim().trimEnd('/')
         set(value) = sp.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
@@ -35,10 +51,14 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString(KEY_LAST_STREAM_DIAGNOSTIC, value.take(48_000)).apply()
 
     var configured: Boolean
-        get() = sp.getBoolean(KEY_CONFIGURED, false)
+        get() = sp.getBoolean(KEY_CONFIGURED, true)
         set(value) = sp.edit().putBoolean(KEY_CONFIGURED, value).apply()
 
     companion object {
+        private const val KEY_STANDALONE_MODE = "standalone_mode"
+        private const val KEY_AUTO_CATALOG = "auto_catalog_enabled"
+        private const val KEY_CUSTOM_SOURCES = "custom_sources_text"
+        private const val KEY_LOADING_SPINNERS = "loading_spinners_enabled"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_TOKEN = "token"
         private const val KEY_GITHUB_UPDATE_TOKEN = "github_update_token"

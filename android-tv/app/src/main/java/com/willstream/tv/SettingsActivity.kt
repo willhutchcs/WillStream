@@ -39,6 +39,12 @@ class SettingsActivity : AppCompatActivity() {
         prefs = Prefs(this)
         api = ApiClient(prefs)
 
+        val chkStandaloneMode: CheckBox = findViewById(R.id.chkStandaloneMode)
+        val chkAutoCatalog: CheckBox = findViewById(R.id.chkAutoCatalog)
+        val chkLoadingSpinners: CheckBox = findViewById(R.id.chkLoadingSpinners)
+        val inputCustomSources: EditText = findViewById(R.id.inputCustomSources)
+        val btnRefreshCatalog: Button = findViewById(R.id.btnRefreshCatalog)
+        val catalogStatusText: TextView = findViewById(R.id.catalogStatusText)
         val inputUrl: EditText = findViewById(R.id.inputServerUrl)
         val inputToken: EditText = findViewById(R.id.inputToken)
         val testResult: TextView = findViewById(R.id.testResultText)
@@ -54,6 +60,10 @@ class SettingsActivity : AppCompatActivity() {
         val btnSave: Button = findViewById(R.id.btnSave)
         val btnCancel: Button = findViewById(R.id.btnCancel)
 
+        chkStandaloneMode.isChecked = prefs.standaloneMode
+        chkAutoCatalog.isChecked = prefs.autoCatalogEnabled
+        chkLoadingSpinners.isChecked = prefs.loadingSpinnersEnabled
+        inputCustomSources.setText(prefs.customSourcesText)
         inputUrl.setText(prefs.serverUrl)
         inputToken.setText(prefs.token)
         inputGithubUpdateToken.setText(prefs.githubUpdateToken)
@@ -72,6 +82,20 @@ class SettingsActivity : AppCompatActivity() {
         }
         installUpdateButton.setOnClickListener { downloadOrInstallUpdate() }
 
+        btnRefreshCatalog.setOnClickListener {
+            prefs.autoCatalogEnabled = chkAutoCatalog.isChecked
+            prefs.customSourcesText = inputCustomSources.text.toString()
+            catalogStatusText.text = "Refreshing catalog\u2026"
+            bg.execute {
+                val store = LocalSourceStore(this, api.http)
+                store.clearCatalogCache()
+                val all = store.getAllEnabledSources(prefs, allowCatalogFetch = true)
+                ui.post {
+                    catalogStatusText.text = "${all.size} enabled source(s) ready"
+                }
+            }
+        }
+
         btnTestConnection.setOnClickListener {
             val url = inputUrl.text.toString().trim()
             val tok = inputToken.text.toString().trim()
@@ -89,6 +113,10 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         btnSave.setOnClickListener {
+            prefs.standaloneMode = chkStandaloneMode.isChecked
+            prefs.autoCatalogEnabled = chkAutoCatalog.isChecked
+            prefs.loadingSpinnersEnabled = chkLoadingSpinners.isChecked
+            prefs.customSourcesText = inputCustomSources.text.toString()
             prefs.serverUrl = inputUrl.text.toString().trim().ifEmpty { getString(R.string.default_server_url) }
             prefs.token = inputToken.text.toString().trim()
             prefs.githubUpdateToken = inputGithubUpdateToken.text.toString()
@@ -124,12 +152,15 @@ class SettingsActivity : AppCompatActivity() {
                 } else false
             }
         }
-        bindVerticalFocus(inputUrl, null, inputToken)
+        bindVerticalFocus(inputCustomSources, chkLoadingSpinners, btnRefreshCatalog)
+        bindVerticalFocus(inputUrl, btnRefreshCatalog, inputToken)
         bindVerticalFocus(inputToken, inputUrl, btnTestConnection)
         bindVerticalFocus(inputGithubUpdateToken, btnTestConnection, checkUpdateButton)
 
         inputUrl.post {
-            if (!isFinishing && !isDestroyed) inputUrl.requestFocus()
+            if (!isFinishing && !isDestroyed) {
+                if (prefs.standaloneMode) chkStandaloneMode.requestFocus() else inputUrl.requestFocus()
+            }
         }
     }
 

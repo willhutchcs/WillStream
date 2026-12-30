@@ -30,6 +30,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var api: ApiClient
+    private lateinit var localScoreboard: LocalScoreboardClient
+    private lateinit var localSources: LocalSourceStore
+    private lateinit var localResolver: LocalStreamResolver
+    private lateinit var localWillblock: LocalWillblockDetector
     private lateinit var adapter: GameAdapter
     private var sseClient: SseClient? = null
 
@@ -42,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private var activeClutchAlert: ClutchAlert? = null
     private val dismissedClutchIds = HashSet<String>()
     private var cachedIconUrls: List<String> = emptyList()
+    private var cachedAssetIcons: List<String> = emptyList()
     private var loadingSpinnerPicturesEnabled = true
     private var currentGames: List<GameInfo> = emptyList()
     private var heroGameId: String? = null
@@ -92,6 +97,10 @@ class MainActivity : AppCompatActivity() {
 
         prefs = Prefs(this)
         api = ApiClient(prefs)
+        localScoreboard = LocalScoreboardClient(api.http)
+        localSources = LocalSourceStore(this, api.http)
+        localResolver = LocalStreamResolver(this, api.http, localSources, prefs)
+        localWillblock = LocalWillblockDetector(this, api.http)
 
         serverStatusText = findViewById(R.id.serverStatusText)
         errorBanner = findViewById(R.id.errorBanner)
@@ -170,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         updateTabVisuals()
         heroPanel.visibility = View.GONE
 
-        if (!prefs.configured) {
+        if (!prefs.standaloneMode && !prefs.configured) {
             openSettings()
         }
     }
@@ -194,6 +203,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopSse()
+        localWillblock.close()
         bg.shutdownNow()
     }
 
@@ -382,6 +392,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startSse() {
         stopSse()
+        if (prefs.standaloneMode) return
         sseClient = SseClient(prefs) { alert ->
             if (alert == null) return@SseClient
             val key = "${alert.game.gameId}:${alert.phase}"
@@ -402,6 +413,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkServerHealth() {
+        if (prefs.standaloneMode) {
+            bg.execute {
+                val sources = localSources.getAllEnabledSources(prefs, allowCatalogFetch = true)
+                val hasWb = localWillblock.isBundledModelAvailable("nba")
+                val assetIcons = try {
+                    assets.list("loading_icons")?.filter { it.endsWith(".png", true) }.orEmpty()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                ui.post {
+                    loadingSpinnerPicturesEnabled = prefs.loadingSpinnersEnabled
+                    cachedAssetIcons = if (loadingSpinnerPicturesEnabled) assetIcons else emptyList()
+                    val wb = if (hasWb && prefs.willblockEnabled) " \u2022 Willblock ON" else ""
+                    serverStatusText.text = "Standalone \u2022 ${sources.size} sources$wb"
+                }
+            }
+            return
+        }
         bg.execute {
             val health = api.health()
             if (cachedIconUrls.isEmpty() && health.ok) {
@@ -422,15 +451,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadScoreboard(forceRefresh: Boolean) {
         val requestedLeague = currentLeague
+        val standalone = prefs.standaloneMode
         bg.execute {
-            val (games, error) = api.fetchScoreboard(requestedLeague, forceRefresh)
+            val (games, error) = if (standalone) {
+                localScoreboard.fetchScoreboard(requestedLeague, forceRefresh)
+            } else {
+                api.fetchScoreboard(requestedLeague, forceRefresh)
+            }
+            val clutchAlert = if (standalone) {
+                localScoreboard.checkClutchGames().firstOrNull { !dismissedClutchIds.contains("${it.game.gameId}:${it.phase}") }
+            } else null
             ui.post {
                 if (requestedLeague != currentLeague) return@post
                 if (error != null) {
-                    errorBanner.text = "Home server error: $error (press Menu to configure)"
+                    errorBanner.text = if (standalone) {
+                        "Scoreboard error: $error"
+                    } else {
+                        "Home server error: $error (press Menu to configure)"
+                    }
                     errorBanner.visibility = View.VISIBLE
                 } else {
                     errorBanner.visibility = View.GONE
+                }
+                if (clutchAlert != null) {
+                    activeClutchAlert = clutchAlert
+                    val g = clutchAlert.game
+                    val phaseLabel = if (clutchAlert.phase == "ot") "OT" else "CLUTCH"
+                    clutchText.text = "$phaseLabel: ${g.awayTeam.tricode} ${g.awayTeam.score} - ${g.homeTeam.score} ${g.homeTeam.tricode} (${g.statusLabel})"
+                    clutchToast.visibility = View.VISIBLE
                 }
                 emptyState.visibility = if (games.isEmpty() && error == null) View.VISIBLE else View.GONE
                 val keepFocusedGameId = if (gamesGrid.hasFocus()) lastFocusedGameId else null
@@ -485,7 +533,30 @@ class MainActivity : AppCompatActivity() {
         loadingIcon.visibility = if (showSpinnerPictures) View.VISIBLE else View.GONE
         loadingSpinner.visibility = if (showSpinnerPictures) View.VISIBLE else View.GONE
 
-        if (showSpinnerPictures && cachedIconUrls.isNotEmpty()) {
+        if (showSpinnerPictures && prefs.standaloneMode && cachedAssetIcons.isNotEmpty()) {
+            val iconName = cachedAssetIcons.random()
+            bg.execute {
+                try {
+                    val bmp = assets.open("loading_icons/$iconName").use { BitmapFactory.decodeStream(it) }
+                    if (bmp != null) {
+                        ui.post {
+                            loadingIcon.setImageBitmap(bmp)
+                            val spin = RotateAnimation(
+                                0f, 360f,
+                                Animation.RELATIVE_TO_SELF, 0.5f,
+                                Animation.RELATIVE_TO_SELF, 0.5f
+                            ).apply {
+                                duration = 1600L
+                                repeatCount = Animation.INFINITE
+                                interpolator = LinearInterpolator()
+                            }
+                            loadingIcon.startAnimation(spin)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        } else if (showSpinnerPictures && cachedIconUrls.isNotEmpty()) {
             val url = cachedIconUrls.random()
             bg.execute {
                 try {
@@ -526,7 +597,8 @@ class MainActivity : AppCompatActivity() {
     private fun resolveAndLaunch(games: List<GameInfo>) {
         if (games.isEmpty()) return
         resolveCancelled.set(false)
-        showLoading("Resolving ${games[0].shortMatchup()} on home server\u2026")
+        val standalone = prefs.standaloneMode
+        showLoading(if (standalone) "Finding best stream for ${games[0].shortMatchup()}\u2026" else "Resolving ${games[0].shortMatchup()} on home server\u2026")
 
         bg.execute {
             val payloads = ArrayList<StreamSlotPayload>()
@@ -537,7 +609,21 @@ class MainActivity : AppCompatActivity() {
                 ui.post {
                     loadingMessage.text = "Finding stream ${idx + 1}/${games.size}: ${game.shortMatchup()}\u2026"
                 }
-                val resolution = api.resolveGame(game, maxResults = 5)
+                val resolution = if (standalone) {
+                    localResolver.resolveGame(game, maxResults = 5, cancelled = resolveCancelled) { progress ->
+                        ui.post {
+                            if (!resolveCancelled.get()) {
+                                loadingMessage.text = if (games.size > 1) {
+                                    "(${idx + 1}/${games.size} ${game.shortMatchup()}) $progress"
+                                } else {
+                                    "${game.shortMatchup()}: $progress"
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    api.resolveGame(game, maxResults = 5)
+                }
                 val candidates = resolution.candidates
                 if (candidates.isNotEmpty()) {
                     payloads.add(
@@ -563,7 +649,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     prefs.lastStreamDiagnostic = report
                     Log.e("WillStreamDiag", report)
-                    api.reportStreamDiagnostic(report)
+                    if (!standalone) api.reportStreamDiagnostic(report)
                     errors.add("${game.shortMatchup()}: ${resolution.error ?: "Not found"} (details saved in Settings > Diagnostics)")
                 }
             }

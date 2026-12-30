@@ -1,10 +1,12 @@
 # WillStream Android TV Client
 
-Lightweight native Android TV APK (**Media3 ExoPlayer** + **OkHttp**) that connects to your **WillStream Home Server**.
+Standalone native Android TV / Fire TV APK (**Media3 ExoPlayer** + **OkHttp** + **WebView** + **ONNX Runtime**), with optional **WillStream Home Server** mode.
 
-All heavy workloads—JS-rendered scraping, iframe extraction, bitrate probing, ad/tracker filtering, `Referer`/`Origin` spoofing, **Willblock ResNet18 ONNX** commercial detection, and PyTorch model retraining—run on your home server. The TV app handles 10-foot D-pad navigation and hardware-accelerated HLS/DASH playback.
+In **Standalone Mode** (enabled by default), the TV app directly fetches live NBA/NFL/sports scoreboards, scrapes configured source websites and the FMHY catalog, extracts and bitrate-probes players in off-screen `WebView` instances, injects `Referer`/`Origin` headers into ExoPlayer, and runs **Willblock** ONNX commercial detection on-device.
 
-## 1. Start the Home Server
+## 1. Optional Home Server Mode
+
+If you prefer offloading scraping, multi-tab probing, or PyTorch retraining to a PC or Raspberry Pi, disable **Standalone Mode** in **Settings** and connect to your Home Server:
 
 The desktop WillStream app can host the service from **Settings → TV Server**. Configure the port and optional Bearer token there, then enable **Enable Android TV Home Server**. It is disabled by default.
 

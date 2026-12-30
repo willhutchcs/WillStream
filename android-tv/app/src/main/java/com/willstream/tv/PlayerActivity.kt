@@ -30,16 +30,25 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
+
+    private class SlotRequestHeaders {
+        @Volatile var referer: String = ""
+        @Volatile var origin: String = ""
+        @Volatile var userAgent: String = ""
+    }
 
     private data class SlotRuntime(
         val payload: StreamSlotPayload,
         val container: FrameLayout,
         val playerView: PlayerView,
         val player: ExoPlayer,
+        val headers: SlotRequestHeaders = SlotRequestHeaders(),
         var candidateIndex: Int = 0,
         var consecutiveAds: Int = 0,
         var adBlocked: Boolean = false,
@@ -59,6 +68,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var api: ApiClient
+    private lateinit var localSources: LocalSourceStore
+    private lateinit var localWillblock: LocalWillblockDetector
     private val bg = Executors.newCachedThreadPool()
     private val ui = Handler(Looper.getMainLooper())
 
@@ -100,6 +111,8 @@ class PlayerActivity : AppCompatActivity() {
 
         prefs = Prefs(this)
         api = ApiClient(prefs)
+        localSources = LocalSourceStore(this, api.http)
+        localWillblock = LocalWillblockDetector(this, api.http)
 
         panesContainer = findViewById(R.id.panesContainer)
         willblockOverlay = findViewById(R.id.willblockOverlay)
@@ -118,19 +131,29 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(api.http)
-
         for ((idx, payload) in payloads.take(4).withIndex()) {
             val container = FrameLayout(this)
             val playerView = layoutInflater.inflate(R.layout.item_player_view, container, false) as PlayerView
+            val slotHeaders = SlotRequestHeaders()
+            val slotHttp = api.http.newBuilder()
+                .addInterceptor { chain ->
+                    val orig = chain.request()
+                    val b = orig.newBuilder()
+                    if (slotHeaders.userAgent.isNotBlank()) b.header("User-Agent", slotHeaders.userAgent)
+                    if (slotHeaders.referer.isNotBlank()) b.header("Referer", slotHeaders.referer)
+                    if (slotHeaders.origin.isNotBlank()) b.header("Origin", slotHeaders.origin)
+                    chain.proceed(b.build())
+                }
+                .build()
+            val slotDataSourceFactory = OkHttpDataSource.Factory(slotHttp)
             val player = ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(slotDataSourceFactory))
                 .build()
             playerView.player = player
             container.addView(playerView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             panesContainer.addView(container)
 
-            val runtime = SlotRuntime(payload, container, playerView, player)
+            val runtime = SlotRuntime(payload, container, playerView, player, slotHeaders)
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     recordPlaybackEvent(runtime, state)
@@ -324,6 +347,15 @@ class PlayerActivity : AppCompatActivity() {
         slot.playbackEvents.clear()
 
         val targetUrl = cand.proxyUrl.ifBlank { cand.manifestUrl }
+        if (cand.proxyUrl.isBlank()) {
+            slot.headers.referer = cand.referer
+            slot.headers.origin = cand.origin
+            slot.headers.userAgent = cand.userAgent
+        } else {
+            slot.headers.referer = ""
+            slot.headers.origin = ""
+            slot.headers.userAgent = ""
+        }
         recordDiagnosticEvent(slot, "candidate-selected", JSONObject()
             .put("candidateIndex", index)
             .put("candidateCount", slot.payload.candidates.size)
@@ -473,15 +505,24 @@ class PlayerActivity : AppCompatActivity() {
         val candidate = slot.payload.candidates.getOrNull(slot.candidateIndex) ?: return
         val source = candidate.sourceUrl.ifBlank { Uri.parse(candidate.manifestUrl).host?.let { "https://$it" }.orEmpty() }
         if (source.isBlank() || (!failure && slot.playedSampleMs + slot.bufferedSampleMs == 0L)) return
+        val played = slot.playedSampleMs
+        val buffered = slot.bufferedSampleMs
+        slot.playedSampleMs = 0L
+        slot.bufferedSampleMs = 0L
+        if (prefs.standaloneMode) {
+            localSources.record(source, failure = if (failure) 1.0 else 0.0, playedMs = played.toDouble(), bufferedMs = buffered.toDouble())
+            if (candidate.listingSourceUrl.isNotBlank()) {
+                localSources.record(candidate.listingSourceUrl, failure = if (failure) 1.0 else 0.0, playedMs = played.toDouble(), bufferedMs = buffered.toDouble())
+            }
+            return
+        }
         val report = JSONObject().put("stage", "playback-sample")
             .put("sourceUrl", source)
             .put("listingSourceUrl", candidate.listingSourceUrl)
-            .put("playedMs", slot.playedSampleMs)
-            .put("bufferedMs", slot.bufferedSampleMs)
+            .put("playedMs", played)
+            .put("bufferedMs", buffered)
             .put("failure", if (failure) 1 else 0)
             .toString()
-        slot.playedSampleMs = 0L
-        slot.bufferedSampleMs = 0L
         bg.execute { api.reportStreamDiagnostic(report) }
     }
 
@@ -560,7 +601,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun saveAndReportDiagnostic(report: String) {
         prefs.lastStreamDiagnostic = report
         Log.e("WillStreamDiag", report)
-        bg.execute { api.reportStreamDiagnostic(report) }
+        if (!prefs.standaloneMode) {
+            bg.execute { api.reportStreamDiagnostic(report) }
+        }
     }
 
     private fun showFallbackPrompt(msg: String) {
@@ -583,6 +626,19 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun preloadWillblockOverlay() {
+        if (prefs.standaloneMode) {
+            bg.execute {
+                try {
+                    val bmp = assets.open("willblock/overlay.jpg").use { BitmapFactory.decodeStream(it) }
+                    if (bmp != null) {
+                        willblockOverlayLoaded = true
+                        ui.post { willblockImage.setImageBitmap(bmp) }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return
+        }
         bg.execute {
             try {
                 val url = api.assetUrl("/api/tv/assets/overlay")
@@ -604,6 +660,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun startAdMusic() {
+        if (prefs.standaloneMode) return
         if (musicPlayer == null) {
             val dataSourceFactory = OkHttpDataSource.Factory(api.http)
             musicPlayer = ExoPlayer.Builder(this)
@@ -620,21 +677,27 @@ class PlayerActivity : AppCompatActivity() {
     private fun pollWillblock() {
         if (!prefs.willblockEnabled || willblockBusy) return
         val s = focusedSlot() ?: return
-        if (!s.payload.isNba || s.manualAd || !s.player.isPlaying) return
+        if (s.manualAd || !s.player.isPlaying) return
+        if (!prefs.standaloneMode && !s.payload.isNba) return
 
         val textureView = s.playerView.videoSurfaceView as? TextureView ?: return
         val bmp: Bitmap = textureView.getBitmap(224, 224) ?: return
         willblockBusy = true
+        val standalone = prefs.standaloneMode
 
         bg.execute {
             try {
                 val baos = ByteArrayOutputStream()
                 bmp.compress(Bitmap.CompressFormat.JPEG, 75, baos)
-                bmp.recycle()
                 val jpeg = baos.toByteArray()
                 s.lastJpeg = jpeg
 
-                val pred = api.classifyFrame(jpeg)
+                val pred = if (standalone) {
+                    localWillblock.classifyBitmap(bmp, s.payload.league)
+                } else {
+                    api.classifyFrame(jpeg)
+                }
+                bmp.recycle()
                 if (pred.ok) {
                     s.lastLabel = pred.label
                     if (pred.isAd) {
@@ -649,6 +712,7 @@ class PlayerActivity : AppCompatActivity() {
                     ui.post { syncWillblockOverlay() }
                 }
             } finally {
+                if (!bmp.isRecycled) bmp.recycle()
                 willblockBusy = false
             }
         }
@@ -662,6 +726,20 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
         val label = s.lastLabel
+        if (prefs.standaloneMode) {
+            val targetLabel = if (label == "ad") "game" else "ad"
+            bg.execute {
+                try {
+                    val dir = File(File(filesDir, "willblock_mistakes"), targetLabel)
+                    dir.mkdirs()
+                    FileOutputStream(File(dir, "sample_${System.currentTimeMillis()}.jpg")).use { it.write(jpeg) }
+                    ui.post { showToast("Saved wrong-read sample as $targetLabel") }
+                } catch (e: Exception) {
+                    ui.post { showToast("Could not save sample: ${e.message}") }
+                }
+            }
+            return
+        }
         bg.execute {
             val (ok, msg) = api.reportMistake(jpeg, label, s.payload.title)
             ui.post { showToast(if (ok) "Training mistake: $msg" else msg) }
@@ -682,6 +760,7 @@ class PlayerActivity : AppCompatActivity() {
         ui.removeCallbacks(hideToastRunnable)
         musicPlayer?.release()
         musicPlayer = null
+        localWillblock.close()
 
         val sessionIds = slots.flatMap { it.payload.candidates.mapNotNull { c -> c.proxySessionId.takeIf(String::isNotBlank) } }
         for (slot in slots) {
@@ -690,8 +769,10 @@ class PlayerActivity : AppCompatActivity() {
         }
         slots.clear()
 
-        bg.execute {
-            for (sid in sessionIds) api.deleteProxySession(sid)
+        if (sessionIds.isNotEmpty() && !prefs.standaloneMode) {
+            bg.execute {
+                for (sid in sessionIds) api.deleteProxySession(sid)
+            }
         }
         bg.shutdown()
     }

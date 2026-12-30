@@ -11,8 +11,8 @@ android {
         applicationId = "com.willstream.tv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.3.2"
+        versionCode = 13
+        versionName = "1.4.0"
         buildConfigField("String", "UPDATE_REPOSITORY_OWNER", "\"willhutchcs\"")
         buildConfigField("String", "UPDATE_REPOSITORY_NAME", "\"WillStream\"")
     }
@@ -77,6 +77,9 @@ dependencies {
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
-    // Lightweight HTTP client for Home Server API & SSE
+    // Lightweight HTTP client for Scoreboards, Stream Probing & Optional Home Server
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // On-device Willblock AI commercial detection
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
 }

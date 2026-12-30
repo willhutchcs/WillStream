@@ -341,40 +341,19 @@
                     android:id="@+id/btnCheckForUpdates"
                     android:layout_width="wrap_content"
                     android:layout_height="40dp"
-                    android:background="@drawable/btn_selector"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:includeFontPadding="false"
-                    android:minWidth="0dp"
-                    android:nextFocusDown="@id/chkWillblock"
-                    android:nextFocusRight="@id/btnInstallUpdate"
-                    android:nextFocusUp="@id/inputGithubUpdateToken"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:text="@string/updates_check"
-                    android:textColor="@color/button_text"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/btnInstallUpdate"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="10dp"
                     android:background="@drawable/btn_primary_selector"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
                     android:includeFontPadding="false"
                     android:minWidth="0dp"
                     android:nextFocusDown="@id/chkWillblock"
-                    android:nextFocusLeft="@id/btnCheckForUpdates"
                     android:nextFocusUp="@id/inputGithubUpdateToken"
                     android:paddingStart="18dp"
                     android:paddingEnd="18dp"
-                    android:text="@string/updates_download_install"
+                    android:text="@string/updates_check"
                     android:textColor="@color/on_primary"
                     android:textSize="13sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                    android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
 

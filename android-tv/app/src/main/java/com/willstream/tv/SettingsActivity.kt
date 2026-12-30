@@ -1,6 +1,5 @@
 package com.willstream.tv
 
-import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -15,8 +14,8 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import java.io.File
-import java.io.FileInputStream
 import java.util.concurrent.Executors
 
 class SettingsActivity : AppCompatActivity() {
@@ -24,8 +23,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var api: ApiClient
     private lateinit var updateStatusText: TextView
-    private lateinit var checkUpdateButton: Button
-    private lateinit var installUpdateButton: Button
+    private lateinit var updateButton: Button
     private val bg = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private var availableUpdate: TvAppUpdate? = null
@@ -53,8 +51,7 @@ class SettingsActivity : AppCompatActivity() {
         val chkAutoFallback: CheckBox = findViewById(R.id.chkAutoFallback)
         val inputGithubUpdateToken: EditText = findViewById(R.id.inputGithubUpdateToken)
         updateStatusText = findViewById(R.id.updateStatusText)
-        checkUpdateButton = findViewById(R.id.btnCheckForUpdates)
-        installUpdateButton = findViewById(R.id.btnInstallUpdate)
+        updateButton = findViewById(R.id.btnCheckForUpdates)
         val btnTestConnection: Button = findViewById(R.id.btnTestConnection)
         val btnViewDiagnostics: Button = findViewById(R.id.btnViewDiagnostics)
         val btnSave: Button = findViewById(R.id.btnSave)
@@ -71,16 +68,14 @@ class SettingsActivity : AppCompatActivity() {
         chkWillblockMusic.isChecked = prefs.willblockMusicEnabled
         chkAutoFallback.isChecked = prefs.autoFallbackEnabled
         updateStatusText.text = getString(R.string.updates_current_version, BuildConfig.VERSION_NAME)
-        installUpdateButton.visibility = View.GONE
         btnViewDiagnostics.setOnClickListener {
             showStreamDiagnostics(prefs.lastStreamDiagnostic)
         }
 
-        checkUpdateButton.setOnClickListener {
+        updateButton.setOnClickListener {
             prefs.githubUpdateToken = inputGithubUpdateToken.text.toString()
-            checkForUpdates()
+            startOneButtonUpdate()
         }
-        installUpdateButton.setOnClickListener { downloadOrInstallUpdate() }
 
         btnRefreshCatalog.setOnClickListener {
             prefs.autoCatalogEnabled = chkAutoCatalog.isChecked
@@ -155,23 +150,18 @@ class SettingsActivity : AppCompatActivity() {
         bindVerticalFocus(inputCustomSources, chkLoadingSpinners, btnRefreshCatalog)
         bindVerticalFocus(inputUrl, btnRefreshCatalog, inputToken)
         bindVerticalFocus(inputToken, inputUrl, btnTestConnection)
-        bindVerticalFocus(inputGithubUpdateToken, btnTestConnection, checkUpdateButton)
+        bindVerticalFocus(inputGithubUpdateToken, btnTestConnection, updateButton)
 
         inputUrl.post {
             if (!isFinishing && !isDestroyed) {
                 if (prefs.standaloneMode) chkStandaloneMode.requestFocus() else inputUrl.requestFocus()
             }
         }
+        prefetchUpdateAvailability()
     }
 
-    private fun checkForUpdates() {
+    private fun prefetchUpdateAvailability() {
         val accessToken = prefs.githubUpdateToken
-        checkUpdateButton.isEnabled = false
-        installUpdateButton.visibility = View.GONE
-        updateStatusText.text = getString(R.string.updates_checking)
-        availableUpdate = null
-        downloadedUpdate = null
-
         bg.execute {
             try {
                 val result = GitHubAppUpdater.checkForUpdate(
@@ -181,74 +171,93 @@ class SettingsActivity : AppCompatActivity() {
                 )
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
-                    checkUpdateButton.isEnabled = true
-                    when (result) {
-                        is UpdateCheckResult.Available -> {
-                            availableUpdate = result.update
-                            updateStatusText.text = getString(R.string.updates_available, result.update.versionName)
-                            installUpdateButton.text = getString(R.string.updates_download_install)
-                            installUpdateButton.visibility = View.VISIBLE
-                        }
-                        is UpdateCheckResult.UpToDate -> {
+                    if (result is UpdateCheckResult.Available) {
+                        availableUpdate = result.update
+                        updateStatusText.text = getString(R.string.updates_available_ready, result.update.versionName)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun startOneButtonUpdate() {
+        val cached = downloadedUpdate
+        val currentAvailable = availableUpdate
+        if (cached?.isFile == true && cached.length() > 0L && currentAvailable != null) {
+            installDownloadedUpdate(cached)
+            return
+        }
+
+        val accessToken = prefs.githubUpdateToken
+        updateButton.isEnabled = false
+        updateStatusText.text = getString(R.string.updates_checking)
+        downloadedUpdate = null
+
+        bg.execute {
+            try {
+                val updateToInstall: TvAppUpdate? = when (val result = GitHubAppUpdater.checkForUpdate(
+                    currentVersion = BuildConfig.VERSION_NAME,
+                    expectedAssetName = BuildConfig.UPDATE_ASSET_NAME,
+                    accessToken = accessToken,
+                )) {
+                    is UpdateCheckResult.Available -> result.update
+                    is UpdateCheckResult.UpToDate -> {
+                        ui.post {
+                            if (isFinishing || isDestroyed) return@post
+                            updateButton.isEnabled = true
                             updateStatusText.text = getString(R.string.updates_no_update, BuildConfig.VERSION_NAME)
                         }
-                        is UpdateCheckResult.MissingBuildAsset -> {
+                        null
+                    }
+                    is UpdateCheckResult.MissingBuildAsset -> {
+                        ui.post {
+                            if (isFinishing || isDestroyed) return@post
+                            updateButton.isEnabled = true
                             updateStatusText.text = getString(
                                 R.string.updates_missing_asset,
                                 result.versionName,
                                 result.assetName,
                             )
                         }
-                        UpdateCheckResult.NoRelease -> {
+                        null
+                    }
+                    UpdateCheckResult.NoRelease -> {
+                        ui.post {
+                            if (isFinishing || isDestroyed) return@post
+                            updateButton.isEnabled = true
                             updateStatusText.text = getString(R.string.updates_no_release)
                         }
+                        null
                     }
                 }
-            } catch (error: Exception) {
+
+                if (updateToInstall == null) return@execute
+
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
-                    checkUpdateButton.isEnabled = true
-                    updateStatusText.text = getString(
-                        R.string.updates_error,
-                        error.message ?: error.javaClass.simpleName,
-                    )
+                    availableUpdate = updateToInstall
+                    updateStatusText.text = getString(R.string.updates_available, updateToInstall.versionName)
                 }
-            }
-        }
-    }
 
-    private fun downloadOrInstallUpdate() {
-        val cached = downloadedUpdate
-        if (cached?.isFile == true) {
-            installDownloadedUpdate(cached)
-            return
-        }
-        val update = availableUpdate ?: return
-        val accessToken = prefs.githubUpdateToken
-
-        installUpdateButton.isEnabled = false
-        updateStatusText.text = getString(R.string.updates_downloading, 0)
-        bg.execute {
-            try {
-                val apk = GitHubAppUpdater.download(update, cacheDir, accessToken) { progress ->
+                val apk = GitHubAppUpdater.download(updateToInstall, cacheDir, accessToken) { progress ->
                     ui.post {
                         if (!isFinishing && !isDestroyed) {
-                            updateStatusText.text = getString(R.string.updates_downloading, progress)
+                            updateStatusText.text = getString(R.string.updates_downloading, updateToInstall.versionName, progress)
                         }
                     }
                 }
+
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
                     downloadedUpdate = apk
-                    installUpdateButton.isEnabled = true
-                    installUpdateButton.text = getString(R.string.updates_install_button)
-                    updateStatusText.text = getString(R.string.updates_download_ready)
+                    updateButton.isEnabled = true
                     installDownloadedUpdate(apk)
                 }
             } catch (error: Exception) {
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
-                    installUpdateButton.isEnabled = true
+                    updateButton.isEnabled = true
                     updateStatusText.text = getString(
                         R.string.updates_error,
                         error.message ?: error.javaClass.simpleName,
@@ -262,7 +271,7 @@ class SettingsActivity : AppCompatActivity() {
         if (!apk.isFile || apk.length() == 0L) {
             downloadedUpdate = null
             updateStatusText.text = getString(R.string.updates_error, "The downloaded APK is missing.")
-            installUpdateButton.isEnabled = true
+            updateButton.isEnabled = true
             return
         }
 
@@ -295,62 +304,42 @@ class SettingsActivity : AppCompatActivity() {
             return
         }
 
-        stageAndCommitUpdate(apk)
+        launchPackageInstaller(apk)
     }
 
-    private fun stageAndCommitUpdate(apk: File) {
-        installUpdateButton.isEnabled = false
+    private fun launchPackageInstaller(apk: File) {
         updateStatusText.text = getString(R.string.updates_installing)
-        bg.execute {
-            try {
-                val params = android.content.pm.PackageInstaller.SessionParams(
-                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL,
-                ).apply {
-                    setAppPackageName(BuildConfig.APPLICATION_ID)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        setRequireUserAction(android.content.pm.PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-                    }
-                }
-                val installer = packageManager.packageInstaller
-                val sessionId = installer.createSession(params)
-                try {
-                    installer.openSession(sessionId).use { session ->
-                        FileInputStream(apk).use { input ->
-                            session.openWrite("base.apk", 0L, apk.length()).use { output ->
-                                input.copyTo(output)
-                                session.fsync(output)
-                            }
-                        }
-                        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                        val statusIntent = PendingIntent.getBroadcast(
-                            this,
-                            sessionId,
-                            Intent(this, UpdateInstallReceiver::class.java),
-                            pendingFlags,
-                        )
-                        session.commit(statusIntent.intentSender)
-                    }
-                    ui.post {
-                        if (!isFinishing && !isDestroyed) {
-                            installUpdateButton.isEnabled = true
-                            updateStatusText.text = getString(R.string.updates_installing)
-                        }
-                    }
-                } catch (error: Exception) {
-                    installer.abandonSession(sessionId)
-                    throw error
-                }
-            } catch (error: Exception) {
-                ui.post {
-                    if (isFinishing || isDestroyed) return@post
-                    installUpdateButton.isEnabled = true
-                    updateStatusText.text = getString(
-                        R.string.updates_error,
-                        error.message ?: error.javaClass.simpleName,
-                    )
-                }
+        updateButton.isEnabled = true
+        try {
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "${BuildConfig.APPLICATION_ID}.fileprovider",
+                apk,
+            )
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            try {
+                startActivity(viewIntent)
+                return
+            } catch (_: Exception) {
+                // Fall back to ACTION_INSTALL_PACKAGE on older Fire OS builds
+            }
+            @Suppress("DEPRECATION")
+            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = contentUri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_RETURN_RESULT, false)
+            }
+            startActivity(installIntent)
+        } catch (error: Exception) {
+            updateStatusText.text = getString(
+                R.string.updates_error,
+                error.message ?: "Could not open Android package installer.",
+            )
         }
     }
 
@@ -359,10 +348,10 @@ class SettingsActivity : AppCompatActivity() {
         if (!waitingForInstallPermission) return
         waitingForInstallPermission = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
-            downloadedUpdate?.let { stageAndCommitUpdate(it) }
+            downloadedUpdate?.let { launchPackageInstaller(it) }
         } else {
             updateStatusText.text = getString(R.string.updates_permission_missing)
-            installUpdateButton.isEnabled = true
+            updateButton.isEnabled = true
         }
     }
 

@@ -16,18 +16,19 @@
     <string name="updates_token_optional_hint">Not required: updates come from the public willhutchcs/WillStream feed. Add a read-only token only if you hit GitHub rate limits.</string>
     <string name="updates_token_hint">Optional read-only token for higher GitHub API rate limits</string>
     <string name="updates_token_required">No token is required to check the public release feed.</string>
-    <string name="updates_check">Check for Updates</string>
-    <string name="updates_download_install">Download &amp; Install</string>
-    <string name="updates_install_button">Install Update</string>
+    <string name="updates_check">Update WillStream TV</string>
+    <string name="updates_download_install">Update WillStream TV</string>
+    <string name="updates_install_button">Update WillStream TV</string>
     <string name="updates_checking">Checking GitHub Releases&#8230;</string>
     <string name="updates_no_release">No release found, or the token cannot read the private repo.</string>
     <string name="updates_no_update">You&#8217;re up to date (%1$s).</string>
-    <string name="updates_available">Version %1$s is available.</string>
+    <string name="updates_available">Version %1$s is available — downloading now&#8230;</string>
+    <string name="updates_available_ready">Version %1$s is available. Press Update WillStream TV to install.</string>
     <string name="updates_missing_asset">Release %1$s has no %2$s asset for this build.</string>
-    <string name="updates_downloading">Downloading update: %1$d%%</string>
-    <string name="updates_download_ready">Download complete. Opening Android&#8217;s installer&#8230;</string>
+    <string name="updates_downloading">Downloading update v%1$s: %2$d%%</string>
+    <string name="updates_download_ready">Opening Android installer&#8230; Confirm Update on screen.</string>
     <string name="updates_install_permission">Allow WillStream TV to install updates in Android settings, then return here.</string>
-    <string name="updates_permission_missing">Install permission is still off. Enable it, then try again.</string>
-    <string name="updates_installing">Preparing Android&#8217;s installer&#8230;</string>
+    <string name="updates_permission_missing">Install permission is still off. Enable it, then press Update again.</string>
+    <string name="updates_installing">Opening Android installer&#8230; Confirm Update on screen.</string>
     <string name="updates_error">Update failed: %1$s</string>
 </resources>

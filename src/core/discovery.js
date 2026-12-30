@@ -38,7 +38,7 @@ class SportsCatalog {
   constructor(dir) {
     this.file = path.join(dir, 'sports-catalog.json');
     try { this.data = JSON.parse(fs.readFileSync(this.file, 'utf8')); }
-    catch { this.data = { enabled: true, updatedAt: 0, sources: [] }; }
+    catch { this.data = { enabled: false, updatedAt: 0, sources: [] }; }
   }
   save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });

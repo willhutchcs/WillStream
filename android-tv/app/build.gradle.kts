@@ -11,8 +11,8 @@ android {
         applicationId = "com.willstream.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.4.3"
+        versionCode = 17
+        versionName = "1.4.4"
         buildConfigField("String", "UPDATE_REPOSITORY_OWNER", "\"willhutchcs\"")
         buildConfigField("String", "UPDATE_REPOSITORY_NAME", "\"WillStream\"")
     }

@@ -10,9 +10,21 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_STANDALONE_MODE, true)
         set(value) = sp.edit().putBoolean(KEY_STANDALONE_MODE, value).apply()
 
+    init {
+        if (!sp.getBoolean(KEY_AUTO_CATALOG_DEFAULT_OFF_MIGRATED, false)) {
+            sp.edit()
+                .putBoolean(KEY_AUTO_CATALOG, false)
+                .putBoolean(KEY_AUTO_CATALOG_DEFAULT_OFF_MIGRATED, true)
+                .apply()
+        }
+    }
+
     var autoCatalogEnabled: Boolean
-        get() = sp.getBoolean(KEY_AUTO_CATALOG, true)
-        set(value) = sp.edit().putBoolean(KEY_AUTO_CATALOG, value).apply()
+        get() = sp.getBoolean(KEY_AUTO_CATALOG, false)
+        set(value) = sp.edit()
+            .putBoolean(KEY_AUTO_CATALOG, value)
+            .putBoolean(KEY_AUTO_CATALOG_DEFAULT_OFF_MIGRATED, true)
+            .apply()
 
     var customSourcesText: String
         get() = sp.getString(KEY_CUSTOM_SOURCES, LocalSourceStore.DEFAULT_SOURCES_TEXT)!!
@@ -57,6 +69,7 @@ class Prefs(context: Context) {
     companion object {
         private const val KEY_STANDALONE_MODE = "standalone_mode"
         private const val KEY_AUTO_CATALOG = "auto_catalog_enabled"
+        private const val KEY_AUTO_CATALOG_DEFAULT_OFF_MIGRATED = "auto_catalog_default_off_migrated"
         private const val KEY_CUSTOM_SOURCES = "custom_sources_text"
         private const val KEY_LOADING_SPINNERS = "loading_spinners_enabled"
         private const val KEY_SERVER_URL = "server_url"

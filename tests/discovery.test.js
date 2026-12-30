@@ -11,8 +11,11 @@ test('catalog imports primary live sports entries and respects manual overrides'
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'willstream-discovery-'));
   try {
     const catalog = new SportsCatalog(dir);
+    assert.equal(catalog.data.enabled, false);
     catalog.data.sources = parseSportsCatalog('<h3 id="live-sports">Live Sports</h3><ul><li><a href="https://example.com/sports">Sports</a> / <a href="https://mirror.test">Mirror</a></li><li><a href="https://other.test">Other</a></li></ul><h3>Sports Replays</h3><li><a href="https://replay.test">Replay</a></li>');
     assert.deepEqual(catalog.data.sources.map(s => s.name), ['Sports', 'Other']);
+    assert.equal(catalog.merge([]).length, 0);
+    catalog.setEnabled(true);
     assert.deepEqual(catalog.merge([{ url: 'https://example.com/custom', enabled: false }]).map(s => s.enabled), [false, true]);
     catalog.setEnabled(false);
     assert.equal(catalog.merge([]).length, 0);

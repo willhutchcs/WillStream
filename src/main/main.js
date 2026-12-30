@@ -5349,7 +5349,7 @@ function registerIpc() {
     settings: presetStore.getSettings(),
     presets: presetStore.listPresets(),
     sources: availableSources(),
-    automaticSources: sportsCatalog?.data.enabled !== false,
+    automaticSources: Boolean(sportsCatalog?.data.enabled),
     sourcesFilePath: sourceFileStore.filePath,
     stream: getStreamSnapshot(),
     windowState: getWindowStateSnapshot(),

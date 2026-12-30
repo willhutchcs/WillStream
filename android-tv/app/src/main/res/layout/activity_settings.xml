@@ -74,7 +74,7 @@
                 android:layout_marginTop="4dp"
                 android:background="@drawable/setting_row_bg"
                 android:buttonTint="@color/accent_bright"
-                android:checked="true"
+                android:checked="false"
                 android:focusable="true"
                 android:minHeight="44dp"
                 android:nextFocusDown="@id/chkLoadingSpinners"

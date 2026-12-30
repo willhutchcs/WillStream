@@ -932,7 +932,27 @@ object WebViewStreamExtractor {
                 )
             }
 
-            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle body=$lastBodyText rejections=$lastRejections vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; blocked=${blockedSubs.joinToString(",")}; console=${consoleLogs.joinToString(" | ")}; html=$lastHtmlSnippet; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
+            val rawTailNote = if (lastBodyText.contains("sandbox", true)) {
+                try {
+                    val reqB = okhttp3.Request.Builder()
+                        .url(cleanEmbedUrl)
+                        .header("User-Agent", DESKTOP_UA)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    if (cleanReferer.isNotBlank()) reqB.header("Referer", cleanReferer)
+                    http.newBuilder().callTimeout(4000L, TimeUnit.MILLISECONDS).build()
+                        .newCall(reqB.get().build()).execute().use { res ->
+                            val raw = res.body?.string().orEmpty()
+                            val headEnd = raw.indexOf("</head>", ignoreCase = true)
+                            val tail = if (headEnd >= 0) raw.substring(headEnd) else raw.takeLast(2500)
+                            Log.i(DIAG_TAG, "probeEmbed rawTail ($cleanEmbedUrl): ${tail.take(3500)}")
+                            tail.replace(Regex("\\s+"), " ").take(2000)
+                        }
+                } catch (e: Exception) {
+                    "rawTailErr:${e.message}"
+                }
+            } else ""
+
+            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle body=$lastBodyText rejections=$lastRejections vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; blocked=${blockedSubs.joinToString(",")}; console=${consoleLogs.joinToString(" | ")}; html=$lastHtmlSnippet; rawTail=$rawTailNote; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
             Log.w(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> no-stream ($note)")
             return EmbedProbeResult(
                 ok = false,

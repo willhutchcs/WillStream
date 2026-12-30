@@ -483,10 +483,12 @@ class PlayerActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         try {
-            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, antiSandboxShim, setOf("*"))
+            val rules = WebViewStreamExtractor.buildDocumentStartOriginRules(embedUrl)
+            if (rules.isNotEmpty() && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, antiSandboxShim, rules)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("WillStreamDiag", "player addDocumentStartJavaScript failed: ${e.message}")
         }
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

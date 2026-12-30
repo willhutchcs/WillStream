@@ -78,6 +78,31 @@ object WebViewStreamExtractor {
         ""
     }
 
+    fun buildDocumentStartOriginRules(url: String): Set<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            val u = URI(url)
+            val host = u.host?.lowercase()?.trim().orEmpty()
+            if (host.isNotEmpty()) {
+                val portSuffix = if (u.port > 0) ":${u.port}" else ""
+                out.add("https://$host$portSuffix")
+                out.add("https://*.$host$portSuffix")
+                out.add("http://$host$portSuffix")
+                out.add("http://*.$host$portSuffix")
+                val parts = host.split('.')
+                if (parts.size > 2) {
+                    val apex = parts.takeLast(2).joinToString(".")
+                    out.add("https://$apex")
+                    out.add("https://*.$apex")
+                    out.add("http://$apex")
+                    out.add("http://*.$apex")
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
     private fun evalJsSync(webView: WebView, script: String, timeoutMs: Long = 1500L): String? {
         val ref = AtomicReference<String?>(null)
         val latch = CountDownLatch(1)
@@ -473,6 +498,18 @@ object WebViewStreamExtractor {
         val docStartShim = """
             (function() {
               try {
+                window.__wsRejections = window.__wsRejections || [];
+                window.addEventListener('unhandledrejection', function(ev) {
+                  try {
+                    var r = ev && ev.reason;
+                    var msg = (r !== undefined && r !== null)
+                      ? ((r.name || '') + ':' + (r.message || String(r)) + ' ' + (r.stack || '').slice(0, 140))
+                      : 'empty-rejection';
+                    if (window.__wsRejections.length < 6) window.__wsRejections.push(msg);
+                  } catch(err) {}
+                });
+              } catch(e) {}
+              try {
                 var noop = function() {};
                 var fakeWin = {
                   closed: false, close: noop, focus: noop, blur: noop, postMessage: noop,
@@ -521,10 +558,12 @@ object WebViewStreamExtractor {
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
                 try {
-                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, docStartShim, setOf("*"))
+                    val rules = buildDocumentStartOriginRules(cleanEmbedUrl)
+                    if (rules.isNotEmpty() && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(wv, docStartShim, rules)
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(DIAG_TAG, "probeEmbed addDocumentStartJavaScript failed: ${e.message}")
                 }
                 wv.webChromeClient = object : WebChromeClient() {
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
@@ -707,10 +746,16 @@ object WebViewStreamExtractor {
                   var s = scanDoc(document);
                   var netMans = (window.__wsNetManifests || []).slice(0, 12);
                   var bodyText = ((document.body && document.body.innerText) || '').replace(/\s+/g,' ').trim().slice(0, 220);
+                  var htmlSnippet = (s.vids === 0 && netMans.length === 0 && document.documentElement)
+                    ? document.documentElement.outerHTML.replace(/\s+/g, ' ').slice(0, 1000)
+                    : '';
+                  var rejections = (window.__wsRejections || []).slice(0, 4);
                   return JSON.stringify({
                     url: location.href,
                     title: (document.title || '').slice(0, 80),
                     bodyText: bodyText,
+                    htmlSnippet: htmlSnippet,
+                    rejections: rejections,
                     videoSrc: s.videoSrc,
                     width: s.vw,
                     height: s.vh,
@@ -733,6 +778,8 @@ object WebViewStreamExtractor {
             var observedHeight = 0
             var lastTitle = ""
             var lastBodyText = ""
+            var lastHtmlSnippet = ""
+            var lastRejections = ""
             var lastVids = 0
             var lastIframes = 0
 
@@ -753,6 +800,12 @@ object WebViewStreamExtractor {
                             val obj = JSONObject(domRaw)
                             lastTitle = obj.optString("title", "")
                             lastBodyText = obj.optString("bodyText", "")
+                            val snip = obj.optString("htmlSnippet", "")
+                            if (snip.isNotBlank()) lastHtmlSnippet = snip
+                            val rejArr = obj.optJSONArray("rejections")
+                            if (rejArr != null && rejArr.length() > 0) {
+                                lastRejections = (0 until rejArr.length()).joinToString(" | ") { rejArr.optString(it) }
+                            }
                             lastVids = obj.optInt("vids", 0)
                             lastIframes = obj.optInt("iframes", 0)
                             if (obj.optBoolean("hasPlayerDom", false)) embedHasPlayerDom = true
@@ -842,7 +895,7 @@ object WebViewStreamExtractor {
             }
 
             if (embedHasPlayerDom || capturedManifests.isNotEmpty()) {
-                val note = "manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes body=$lastBodyText blocked=${blockedSubs.joinToString(",")} console=${consoleLogs.joinToString(" | ")} failures=${manifestFailures.joinToString(" | ")} errs=${probeErrors.joinToString(" | ")}"
+                val note = "manifestsSeen=${capturedManifests.size} vids=$lastVids iframes=$lastIframes body=$lastBodyText rejections=$lastRejections blocked=${blockedSubs.joinToString(",")} console=${consoleLogs.joinToString(" | ")} html=$lastHtmlSnippet failures=${manifestFailures.joinToString(" | ")} errs=${probeErrors.joinToString(" | ")}"
                 Log.i(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> embed-iframe ($note)")
                 return EmbedProbeResult(
                     ok = true,
@@ -860,7 +913,7 @@ object WebViewStreamExtractor {
                 )
             }
 
-            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle body=$lastBodyText vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; blocked=${blockedSubs.joinToString(",")}; console=${consoleLogs.joinToString(" | ")}; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
+            val note = "pageFinished=${pageFinishedFlag.get()} title=$lastTitle body=$lastBodyText rejections=$lastRejections vids=$lastVids iframes=$lastIframes manifestsSeen=${capturedManifests.size}; blocked=${blockedSubs.joinToString(",")}; console=${consoleLogs.joinToString(" | ")}; html=$lastHtmlSnippet; failures=${manifestFailures.joinToString(" | ")}; errs=${probeErrors.joinToString(" | ")}"
             Log.w(DIAG_TAG, "probeEmbed $cleanEmbedUrl -> no-stream ($note)")
             return EmbedProbeResult(
                 ok = false,
